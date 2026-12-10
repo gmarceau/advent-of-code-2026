@@ -1,0 +1,16 @@
+version: "3"
+
+tasks:
+  test:
+    cmds:
+      - uv run pytest {{.CLI_ARGS}}
+  typecheck:
+    cmds:
+      - uv run mypy day-01
+  check:
+    cmds:
+      - task: typecheck
+      - task: test
+  day1:
+    cmds:
+      - uv run python day-01/day01.py {{.CLI_ARGS}}

@@ -5,3 +5,12 @@
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# AoC asks that puzzle inputs and text not be redistributed
+day-*/input.txt
+day-*/problem.md
+day-*/example.txt
+.venv/
+__pycache__/
+.mypy_cache/
+.playwright-mcp/
