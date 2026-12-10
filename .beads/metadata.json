@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "advent_of_code_2026",
+  "project_id": "672d3352-0ad5-406e-b568-63457002f8c1"
+}
