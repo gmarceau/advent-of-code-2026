@@ -19,7 +19,9 @@ def part1(ids: list[int]) -> int:
 
 
 def part2(ids: list[int]) -> int:
-    raise NotImplementedError
+    counts = count_by(ids)  # Map[id, occurrences]
+    least_common = sorted(counts, key=lambda i: counts[i])[:3]
+    return math.prod(least_common)
 
 
 class Day01(cli.Application):
