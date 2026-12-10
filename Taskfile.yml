@@ -6,7 +6,7 @@ tasks:
       - uv run pytest {{.CLI_ARGS}}
   typecheck:
     cmds:
-      - uv run mypy day-01
+      - uv run mypy day-*
   check:
     cmds:
       - task: typecheck
