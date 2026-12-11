@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
 from functools import reduce
 
 import pydash as _
@@ -12,24 +12,14 @@ from plumbum import LocalPath, cli, local
 from triefocals import at, merge
 
 HERE = local.path(__file__).dirname
+sys.path.insert(0, str(HERE.dirname))  # the repo root, for the shared modules
+
+from common.point import Point  # noqa: E402
 
 Line = tuple[int, tuple[int, ...]]  # a light, and the lights listed after its dash
 Manual = tuple[Line, ...]
 Graph = Map[int, frozenset[int]]
 Set = Map[int, bool]  # a persistent set
-
-
-@dataclass(frozen=True)
-class Point:
-    x: int
-    y: int
-
-    def __add__(self, other: Point) -> Point:
-        return Point(self.x + other.x, self.y + other.y)
-
-    def __sub__(self, other: Point) -> Point:
-        return Point(self.x - other.x, self.y - other.y)
-
 
 Layout = Map[int, Point]  # light -> its coordinates
 
@@ -190,7 +180,7 @@ def part2(data: Manual, anchors: Layout = ANCHORS, light: int = 2026) -> str:
     layout = lay_out(build_graph(data))
     # Flip, turn and shift that layout onto the anchors, then find the light.
     point = orient(layout, anchors)[light]
-    return f"{point.x},{point.y}"
+    return str(point)
 
 
 class Day06(cli.Application):

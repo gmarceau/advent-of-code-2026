@@ -1,9 +1,14 @@
+import sys
+
 import pytest
 from immutables import Map
 from plumbum import local
 
-from day06 import (
-    Point,
+HERE = local.path(__file__).dirname
+sys.path.insert(0, str(HERE.dirname))  # the repo root, for the shared modules
+
+from common.point import Point  # noqa: E402
+from day06 import (  # noqa: E402
     build_graph,
     distances,
     lay_out,
@@ -15,7 +20,6 @@ from day06 import (
     wires,
 )
 
-HERE = local.path(__file__).dirname
 EXAMPLE = parse((HERE / "example.txt").read())
 GRAPH = build_graph(EXAMPLE)
 INPUT_FILE = HERE / "input.txt"  # gitignored: AoC asks that inputs not be shared

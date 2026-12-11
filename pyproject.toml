@@ -26,7 +26,7 @@ pydash = { path = "../pydash", editable = true }
 
 [tool.pytest.ini_options]
 addopts = "-p no:cacheprovider"
-testpaths = ["day-*"]
+testpaths = ["common", "day-*"]
 
 [tool.mypy]
 strict = true
