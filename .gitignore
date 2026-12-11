@@ -10,7 +10,12 @@
 day-*/input.txt
 day-*/problem.md
 day-*/example.txt
+
+# Benchmark timings: specific to the machine, and rerunning regenerates them
+day-*/bench_results*.csv
+
 .venv/
 __pycache__/
 .mypy_cache/
+.hypothesis/
 .playwright-mcp/

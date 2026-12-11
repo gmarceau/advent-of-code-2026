@@ -1,0 +1,172 @@
+"""Advent of Code 2026, Day 3: Foggy Forest. See problem.md."""
+
+import os
+from collections.abc import Iterator
+from dataclasses import dataclass
+from itertools import combinations
+
+from plumbum import LocalPath, cli, local
+
+from day03_dense import dense_row_ops, part2_dense
+from day03_grid import Columns, columns_by_row, extent
+from day03_sparse import part2_sparse, sparse_pairs
+
+HERE = local.path(__file__).dirname
+
+type Trees = set[tuple[int, int]]  # (row, column) of every '#', never negative
+
+
+def parse(text: str | bytes) -> Trees:
+    assert isinstance(text, str)
+    return {
+        (r, c)
+        for r, line in enumerate(text.splitlines())
+        for c, cell in enumerate(line)
+        if cell == "#"
+    }
+
+
+def row_pairs(
+    columns: Columns,
+) -> Iterator[tuple[frozenset[int], frozenset[int], int]]:
+    """Every (top, bottom, k): the tree columns of two rows that hold trees,
+    `bottom` lying k rows below `top`."""
+    for (r, top), (r2, bottom) in combinations(sorted(columns.items()), 2):
+        yield top, bottom, r2 - r
+
+
+def squares_between(top: frozenset[int], bottom: frozenset[int], k: int) -> int:
+    """Squares of side k with their top edge in `top` and bottom edge in
+    `bottom`, k rows below.
+
+    A column with a tree in both rows is a possible left or right side; a
+    square needs two of them exactly k columns apart.
+    """
+    both = top & bottom
+    left_sides = both & {c - k for c in both}
+    return len(left_sides)
+
+
+def part1(trees: Trees) -> int:
+    return sum(
+        squares_between(top, bottom, k)
+        for top, bottom, k in row_pairs(columns_by_row(trees))
+    )
+
+
+# Part 2 counts squares at any rotation. Both algorithms, in day03_sparse.py
+# and day03_dense.py, rest on the same fact. Walking clockwise around a square
+# (right, then down), its four edges are one vector u turned by 0, 1, 2 and 3
+# quarter turns, and exactly one of those four points strictly right and level
+# or below (dc > 0, dr >= 0). So every square, rotated or not, has exactly one
+# such edge (r, c) -> (r + dr, c + dc). (A counter-clockwise walk would pick the
+# opposite, parallel side instead.) A quarter turn takes (dr, dc) to (dc, -dr),
+# so the square's other two corners are
+# (r + dc, c - dr) and (r + dr + dc, c + dc - dr).
+
+
+# Cost model. All of it is specific to the machine: rerun the benchmarks on the
+# one that runs part 2 and paste their fits here.
+#
+# Serial, fitted by bench_day03.py on random maps up to 38 s (8-core M1,
+# CPython 3.13); the dense constants then got 15% added for the more readable
+# version of part2_dense.
+SPARSE_NS_PER_PAIR = 478
+DENSE_NS_PER_ROW_OP = 344
+DENSE_NS_PER_ROW_OP_PER_COLUMN = 0.54  # wider rows make each int op slower
+#
+# Parallel, fitted by bench_day03_scaling.py. Provisional: measured on the M1
+# while other programs kept it busy (load average 24), so about 3 of its 8
+# cores were free.
+STARTUP_SECONDS = 0.226
+STARTUP_SECONDS_PER_WORKER = 0.0324
+FAST_WORKERS = 2  # workers that each run at full single-core speed
+SLOW_WORKER_SPEED = 0.23  # what each worker past those adds, in cores
+
+
+@dataclass(frozen=True)
+class Plan:
+    algorithm: str  # "sparse" or "dense"
+    processes: int  # 1 for serial
+    seconds: float  # predicted
+
+
+def serial_seconds(trees: Trees) -> dict[str, float]:
+    """The cost model's serial time for each algorithm on these trees."""
+    height, width = extent(columns_by_row(trees))
+    dense_ns_per_op = DENSE_NS_PER_ROW_OP + DENSE_NS_PER_ROW_OP_PER_COLUMN * width
+    return {
+        "sparse": SPARSE_NS_PER_PAIR * sparse_pairs(len(trees)) / 1e9,
+        "dense": dense_row_ops(height, width) * dense_ns_per_op / 1e9,
+    }
+
+
+def capacity(processes: int) -> float:
+    """How many cores' worth of work `processes` workers do at once."""
+    return min(processes, FAST_WORKERS) + SLOW_WORKER_SPEED * max(
+        0, processes - FAST_WORKERS
+    )
+
+
+def parallel_seconds(serial: float, processes: int) -> float:
+    """The cost model's time for work that takes `serial` seconds in one
+    process, done on `processes` workers: their startup, then the work."""
+    startup = STARTUP_SECONDS + STARTUP_SECONDS_PER_WORKER * processes
+    return startup + serial / capacity(processes)
+
+
+def plan_part2(trees: Trees, max_processes: int = 1) -> Plan:
+    """The fastest way the cost model knows to run part 2 on these trees:
+    either algorithm, serially or on 2 to `max_processes` workers (no more
+    than the CPUs this process may use)."""
+    usable = min(max_processes, os.process_cpu_count() or 1)
+    plans = [
+        Plan(algorithm, 1, serial)
+        for algorithm, serial in serial_seconds(trees).items()
+    ] + [
+        Plan(algorithm, p, parallel_seconds(serial, p))
+        for algorithm, serial in serial_seconds(trees).items()
+        for p in range(2, usable + 1)
+    ]
+    return min(plans, key=lambda plan: plan.seconds)
+
+
+def dense_is_faster(trees: Trees) -> bool:
+    """Whether the cost model predicts that part2_dense beats part2_sparse on
+    these trees, serially."""
+    serial = serial_seconds(trees)
+    return serial["dense"] < serial["sparse"]
+
+
+SOLVERS = {"sparse": part2_sparse, "dense": part2_dense}
+
+
+def part2(trees: Trees, processes: int = 1) -> int:
+    """Count the squares at any rotation, the way plan_part2 predicts is
+    fastest with at most `processes` worker processes."""
+    plan = plan_part2(trees, processes)
+    return SOLVERS[plan.algorithm](trees, plan.processes)
+
+
+class Day03(cli.Application):
+    """Solve Day 3 for INPUT_FILE (default: input.txt next to this script)."""
+
+    processes = cli.SwitchAttr(
+        ["-j", "--processes"],
+        int,
+        default=os.process_cpu_count() or 1,
+        help="Most worker processes part 2 may use; the cost model decides",
+    )
+    verbose = cli.Flag(["-v", "--verbose"], help="Print the plan part 2 follows")
+
+    @cli.positional(cli.ExistingFile)
+    def main(self, input_file: LocalPath = HERE / "input.txt") -> None:
+        data = parse(input_file.read())
+        print("Part 1:", part1(data))
+        if self.verbose:
+            print("Part 2 plan:", plan_part2(data, self.processes))
+        print("Part 2:", part2(data, self.processes))
+
+
+if __name__ == "__main__":
+    Day03.run()

@@ -1,0 +1,129 @@
+import sys
+
+import pytest
+from plumbum import local
+
+import day03
+from day03 import Trees, dense_is_faster, parse, part1, part2, plan_part2
+from day03_dense import part2_dense
+from day03_sparse import part2_sparse
+
+HERE = local.path(__file__).dirname
+EXAMPLE = parse((HERE / "example.txt").read())
+INPUT_FILE = HERE / "input.txt"  # gitignored: AoC asks that inputs not be shared
+
+
+def test_parse() -> None:
+    assert len(EXAMPLE) == 9
+    assert (0, 0) in EXAMPLE and (4, 4) in EXAMPLE and (1, 1) not in EXAMPLE
+
+
+def test_part1_example() -> None:
+    assert part1(EXAMPLE) == 5
+
+
+ONE_SQUARE = [
+    "#...#\n.....\n.....\n.....\n#...#",
+    ".#..#\n.....\n.....\n.#..#\n.....",
+    ".....\n.....\n.##..\n.##..\n.....",
+    "#.###\n.##.#\n##.##\n.#.#.\n.##.#",
+]
+TWO_SQUARES = [
+    "#..#\n.##.\n.##.\n#..#",
+    "#...#\n.....\n..#.#\n.....\n#.#.#",
+    "#...#..\n.......\n..#...#\n.......\n#...#..\n.......\n..#...#",
+    ".##..\n.##.#\n.....\n#.##.\n..##.",
+]
+FULL = "#####\n#####\n#####\n#####\n#####"
+
+
+@pytest.mark.parametrize(
+    "grid, squares",
+    [(g, 1) for g in ONE_SQUARE] + [(g, 2) for g in TWO_SQUARES] + [(FULL, 30)],
+)
+def test_part1_examples(grid: str, squares: int) -> None:
+    assert part1(parse(grid)) == squares
+
+
+@pytest.mark.skipif(not INPUT_FILE.exists(), reason="input.txt is not committed")
+def test_part1_input() -> None:
+    assert part1(parse(INPUT_FILE.read())) == 361
+
+
+ONE_ROTATED_SQUARE = [
+    "#...#\n.....\n.....\n.....\n#...#",
+    ".#...\n....#\n.....\n#....\n...#.",
+    "..#..\n.....\n#...#\n.....\n..#..",
+    "....#..\n.......\n#......\n.......\n......#\n.......\n..#....",
+]
+SIX_ROTATED_SQUARES = [
+    "#..#..#\n.......\n.......\n#..#..#\n.......\n.......\n#..#..#",
+    "..#....\n....#..\n.#....#\n...#...\n#....#.\n..#....\n....#..",
+]
+FIVE_ROTATED_SQUARES = "#.###\n.##.#\n##.##\n.#.#.\n.##.#"
+FULL_7X7 = "\n".join(["#######"] * 7)
+
+
+@pytest.mark.parametrize(
+    "grid, squares",
+    [(g, 1) for g in ONE_ROTATED_SQUARE]
+    + [(g, 6) for g in SIX_ROTATED_SQUARES]
+    + [(FIVE_ROTATED_SQUARES, 5), (FULL_7X7, 196)],
+)
+def test_part2_examples(grid: str, squares: int) -> None:
+    assert part2(parse(grid)) == squares
+
+
+@pytest.mark.parametrize(
+    "grid, dense, squares",
+    [(ONE_ROTATED_SQUARE[1], False, 1), (FULL_7X7, True, 196)],
+    ids=["sparse", "dense"],
+)
+def test_part2_on_worker_processes(
+    grid: str, dense: bool, squares: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # With free startup, the plan puts even these tiny maps on workers.
+    monkeypatch.setattr(day03, "STARTUP_SECONDS", 0.0)
+    monkeypatch.setattr(day03, "STARTUP_SECONDS_PER_WORKER", 0.0)
+    trees = parse(grid)
+    assert dense_is_faster(trees) == dense  # so that both algorithms run
+    assert plan_part2(trees, max_processes=2).processes == 2
+    assert part2(trees, processes=2) == squares
+
+
+def test_cli_with_worker_processes() -> None:
+    # On a map this small the plan stays serial: this checks that -j is
+    # accepted and changes no answer. test_part2_on_worker_processes covers
+    # part2 on workers.
+    with local.tempdir() as tmp:
+        (tmp / "map.txt").write(FULL_7X7)
+        output = local[sys.executable](HERE / "day03.py", "-j", "2", tmp / "map.txt")
+    assert output.splitlines() == ["Part 1: 91", "Part 2: 196"]
+
+
+@pytest.mark.skipif(not INPUT_FILE.exists(), reason="input.txt is not committed")
+def test_dense_is_chosen_for_the_input() -> None:
+    # Only speed depends on the choice, so no answer would show it changing.
+    assert dense_is_faster(parse(INPUT_FILE.read()))
+
+
+def test_plan_stays_serial_on_small_maps() -> None:
+    # A few hundred milliseconds of work: starting workers would cost more.
+    assert plan_part2(EXAMPLE, max_processes=8).processes == 1
+
+
+def test_plan_is_serial_when_only_one_process_is_allowed() -> None:
+    big = {(r, c) for r in range(0, 1300, 3) for c in range(0, 1300, 11)}
+    assert plan_part2(big, max_processes=1).processes == 1
+
+
+def test_plan_never_predicts_slower_with_more_processes_allowed() -> None:
+    big = {(r, c) for r in range(0, 1300, 3) for c in range(0, 1300, 11)}
+    times = [plan_part2(big, max_processes=p).seconds for p in (1, 2, 4, 8)]
+    assert times == sorted(times, reverse=True)
+
+
+def test_plan_picks_the_serially_faster_algorithm_when_serial() -> None:
+    big = {(r, c) for r in range(0, 1300, 3) for c in range(0, 1300, 11)}
+    expected = "dense" if dense_is_faster(big) else "sparse"
+    assert plan_part2(big, max_processes=1).algorithm == expected
