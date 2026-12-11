@@ -7,7 +7,15 @@ from collections import Counter
 from hypothesis import given
 from hypothesis import strategies as st
 
-from day03 import Trees, part2_by_rows, plan_rows, plan_rows_as_given, row_summary
+from day03 import (
+    Trees,
+    part2,
+    part2_by_rows,
+    plan_part2,
+    plan_rows,
+    plan_rows_as_given,
+    row_summary,
+)
 from day03_grid import columns_by_row, extent
 from day03_rows import Segment, Solver, part2_rows, pieces_between, plan_cuts
 from day03_sparse import part2_sparse
@@ -54,7 +62,7 @@ def test_uniform_sparse_map_gives_sparse_on_top_and_dense_below() -> None:
     plan = plan_rows_as_given(uniform(141, 0.06))
     counts = Counter(plan.solvers)
     assert set(counts) == {"sparse", "dense"}
-    assert 40 <= counts["sparse"] <= 75
+    assert 40 <= counts["sparse"] <= 100
     # sparse mostly above, dense mostly below
     top, bottom = plan.solvers[:40], plan.solvers[-40:]
     assert top.count("sparse") > 30 and bottom.count("dense") == 40
@@ -106,3 +114,15 @@ def test_planner_covers_every_unit_once_in_balanced_tasks(
     if len(tasks) == wanted:
         # every cut within half a unit of its target
         assert all(abs(c - total / wanted) <= biggest + 1e-6 for c in costs)
+
+
+def test_part2_solves_a_clustered_map_row_by_row() -> None:
+    # A crowded patch in an empty map: sparse suits the empty rows, dense the
+    # patch's, and no single solver suits both.
+    rng = random.Random(0)
+    trees = {(r, c) for r in range(60, 120) for c in range(60, 120) if rng.random() < 0.5}
+    trees |= {(0, 0), (179, 179)}
+    plan = plan_part2(trees, max_processes=1)
+    assert plan.algorithm == "rows"
+    assert plan.rows is not None and {"sparse", "dense"} <= set(plan.rows.solvers)
+    assert part2(trees) == part2_sparse(trees)

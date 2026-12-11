@@ -15,6 +15,8 @@ from day03 import (
     part1,
     part2,
     plan_part2,
+    plan_rows,
+    serial_seconds,
 )
 from day03_dense import part2_dense
 from day03_sparse import part2_sparse
@@ -137,8 +139,11 @@ def test_plan_never_predicts_slower_with_more_processes_allowed() -> None:
 
 def test_plan_picks_the_serially_faster_algorithm_when_serial() -> None:
     big = {(r, c) for r in range(0, 1300, 3) for c in range(0, 1300, 11)}
-    expected = "dense" if dense_is_faster(big) else "sparse"
-    assert plan_part2(big, max_processes=1).algorithm == expected
+    single = "dense" if dense_is_faster(big) else "sparse"
+    plan = plan_part2(big, max_processes=1)
+    assert plan.algorithm in (single, "rows")
+    best = min(min(serial_seconds(big).values()), plan_rows(big).seconds)
+    assert plan.seconds == best
 
 
 def full_map(height: int, width: int) -> Trees:

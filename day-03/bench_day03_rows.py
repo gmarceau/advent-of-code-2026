@@ -11,7 +11,7 @@ from collections.abc import Callable
 
 from plumbum import cli
 
-from day03 import SOLVERS, Trees, plan_part2, plan_rows, transpose
+from day03 import SOLVERS, Plan, Trees, plan_rows, serial_seconds, transpose
 from day03_rows import part2_rows
 from day03_parallel import set_default_processes
 
@@ -53,8 +53,16 @@ def timed(f: Callable[[], int], repeats: int = 3) -> tuple[int, float]:
     return result, best
 
 
+def best_single(trees: Trees) -> Plan:
+    """The serial plan the cost model predicts fastest with one solver for
+    the whole map."""
+    serial = serial_seconds(trees)
+    algorithm, transposed = min(serial, key=serial.__getitem__)
+    return Plan(algorithm, 1, serial[algorithm, transposed], transposed)
+
+
 def bench(name: str, trees: Trees) -> None:
-    single = plan_part2(trees, 1)
+    single = best_single(trees)
     rows = plan_rows(trees)
     t_single = transpose(trees) if single.transposed else trees
     t_rows = transpose(trees) if rows.transposed else trees

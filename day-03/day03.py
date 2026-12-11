@@ -2,6 +2,7 @@
 
 import multiprocessing
 import os
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import accumulate, combinations
@@ -123,10 +124,11 @@ DENSE_BYTES_PER_VECTOR = 11.6  # plus a bit per cell for the bitmasks
 
 @dataclass(frozen=True)
 class Plan:
-    algorithm: str  # "sparse", "dense" or "complement"
+    algorithm: str  # "sparse", "dense", "complement", or "rows" for each row its own
     processes: int  # 1 for serial
     seconds: float  # predicted
     transposed: bool = False  # solve the map transposed, (r, c) -> (c, r)
+    rows: "RowPlan | None" = None  # for "rows": each row's solver
 
 
 type Candidate = tuple[str, bool]  # an algorithm, and whether to transpose first
@@ -227,7 +229,7 @@ def parallel_seconds(serial: float, processes: int, shipped: float = 0.0) -> flo
 
 def plan_part2(trees: Trees, max_processes: int | None = None) -> Plan:
     """The fastest way the cost model knows to run part 2 on these trees:
-    any of the three algorithms, serially or on 2 to `max_processes` workers (no more
+    any of the three algorithms, or each row by its own (plan_rows), serially or on 2 to `max_processes` workers (no more
     than the CPUs this process may use; default: day03_parallel's default
     worker count), on the map as given or transposed. On ties, the map as
     given.
@@ -237,18 +239,22 @@ def plan_part2(trees: Trees, max_processes: int | None = None) -> Plan:
     usable = min(max_processes, os.process_cpu_count() or 1)
     serial = serial_seconds(trees)
     shipped = shipped_bytes(trees)
-    plans = [
-        Plan(algorithm, 1, seconds, transposed)
+    by_rows = plan_rows(trees)
+    # The row plan comes last, so that on a tie a single solver wins.
+    candidates = [
+        (algorithm, transposed, seconds, shipped[algorithm, transposed], None)
         for (algorithm, transposed), seconds in serial.items()
-    ] + [
+    ] + [("rows", by_rows.transposed, by_rows.seconds, by_rows.shipped, by_rows)]
+    plans = [
         Plan(
             algorithm,
             p,
-            parallel_seconds(seconds, p, shipped[algorithm, transposed]),
+            seconds if p == 1 else parallel_seconds(seconds, p, ships),
             transposed,
+            rows,
         )
-        for (algorithm, transposed), seconds in serial.items()
-        for p in range(2, usable + 1)
+        for algorithm, transposed, seconds, ships, rows in candidates
+        for p in range(1, usable + 1)
     ]
     return min(plans, key=lambda plan: plan.seconds)
 
@@ -372,7 +378,13 @@ class RowPlan:
     solvers: list[Solver]  # per anchor row
     costs: list[float]  # predicted ns per anchor row
     seconds: float  # predicted serial seconds, listing the holes included
+    shipped: float  # predicted bytes .par ships to its workers
     transposed: bool = False
+
+    def __repr__(self) -> str:
+        """The solvers by how many rows each takes, not row by row."""
+        mix = ", ".join(f"{s} {n}" for s, n in sorted(Counter(self.solvers).items()))
+        return f"RowPlan({mix}, seconds={self.seconds:.3g}, transposed={self.transposed})"
 
 
 def plan_rows_as_given(trees: Trees, transposed: bool = False) -> RowPlan:
@@ -390,9 +402,18 @@ def plan_rows_as_given(trees: Trees, transposed: bool = False) -> RowPlan:
         ]
         per_row = [costs[s][r] for r, s in enumerate(solvers)]
         seconds = sum(per_row) / 1e9
+        shipped = 0.0
+        if "sparse" in solvers:
+            shipped += SPARSE_BYTES_PER_TREE * summary.trees_at_or_below[0]
+        if "dense" in solvers:
+            side = min(summary.height, summary.width)
+            shipped += DENSE_BYTES_PER_VECTOR * side * (side - 1) / 2
+            shipped += summary.height * summary.width / 8
         if "complement" in solvers:
-            seconds += complement_listing_seconds(summary, solvers.index("complement"))
-        return RowPlan(solvers, per_row, seconds, transposed)
+            first = solvers.index("complement")
+            seconds += complement_listing_seconds(summary, first)
+            shipped += COMPLEMENT_BYTES_PER_HOLE * summary.holes_at_or_below[first]
+        return RowPlan(solvers, per_row, seconds, shipped, transposed)
 
     return min(
         cheapest(("sparse", "dense")),
@@ -442,6 +463,8 @@ def part2(trees: Trees) -> int:
         trees = transpose(trees)
     set_default_processes(plan.processes)
     try:
+        if plan.rows is not None:
+            return part2_rows(trees, plan.rows.solvers, plan.rows.costs)
         return SOLVERS[plan.algorithm](trees)
     finally:
         set_default_processes(most)
