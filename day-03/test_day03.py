@@ -14,6 +14,7 @@ from day03 import (
     parse,
     part1,
     part2,
+    part2_planned,
     plan_part2,
     plan_rows,
     serial_seconds,
@@ -107,16 +108,13 @@ def test_part2_on_worker_processes(
     assert dense_is_faster(trees) == dense  # so that both algorithms run
     assert plan_part2(trees, max_processes=2).processes == 2
     monkeypatch.setattr("day03_parallel._default_processes", 2)
-    assert part2(trees) == squares
+    assert part2_planned(trees) == squares
 
 
-def test_cli_with_worker_processes() -> None:
-    # On a map this small the plan stays serial: this checks that -j is
-    # accepted and changes no answer. test_part2_on_worker_processes covers
-    # part2 on workers.
+def test_cli() -> None:
     with local.tempdir() as tmp:
         (tmp / "map.txt").write(FULL_7X7)
-        output = local[sys.executable](HERE / "day03.py", "-j", "2", tmp / "map.txt")
+        output = local[sys.executable](HERE / "day03.py", tmp / "map.txt")
     assert output.splitlines() == ["Part 1: 91", "Part 2: 196"]
 
 

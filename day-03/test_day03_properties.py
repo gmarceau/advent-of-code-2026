@@ -9,7 +9,7 @@ from hypothesis import strategies as st
 
 from unittest.mock import patch
 
-from day03 import SOLVERS, Plan, Trees, part1, part2, transpose
+from day03 import SOLVERS, Plan, Trees, part1, part2, part2_planned, transpose
 from day03_dense import part2_dense
 from day03_sparse import part2_sparse
 
@@ -172,10 +172,11 @@ def test_part2_matches_sparse_at_any_density(trees: Trees) -> None:
 def test_part2_matches_sparse_whichever_plan(
     trees: Trees, algorithm: str, transposed: bool
 ) -> None:
-    # The plan forced, so every algorithm and orientation runs through part2.
+    # The plan forced, so every algorithm and orientation runs through
+    # part2_planned.
     plan = Plan(algorithm, 1, 0.0, transposed)
     with patch("day03.plan_part2", return_value=plan):
-        assert part2(trees) == part2_sparse(trees)
+        assert part2_planned(trees) == part2_sparse(trees)
 
 
 @given(st.one_of(any_map.map(lambda m: m[1]), long_maps()))

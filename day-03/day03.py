@@ -18,6 +18,7 @@ from day03_complement import (
 )
 from day03_dense import dense_row_ops, part2_dense
 from day03_grid import Columns, columns_by_row, extent
+from day03_numpy import numpy_cells, part2_numpy
 from day03_parallel import default_processes, set_default_processes
 from day03_rows import Solver, dense_vectors_at, part2_rows
 from day03_sparse import part2_sparse, sparse_pairs
@@ -449,7 +450,39 @@ def transpose(trees: Trees) -> Trees:
     return {(c, r) for r, c in trees}
 
 
+# NumPy, fitted on 30 x 30 to 450 x 450, wide and tall maps, 30% full, on the
+# M1, best of 3: actual over predicted 0.93 to 1.04, 1.27 on 60 x 600.
+NUMPY_NS_PER_VECTOR = 3499  # Python's overhead: five NumPy calls per vector
+NUMPY_NS_PER_CELL = 0.289  # one top corner tested by one vector
+
+
+def numpy_seconds(height: int, width: int) -> float:
+    """The cost model's time for part2_numpy on a height x width map, laid
+    wider than tall as part2_numpy lays it (the counts are the same either
+    way; the time is not)."""
+    side = min(height, width)
+    vectors = side * (side - 1) / 2
+    cells = numpy_cells(height, width)
+    return (NUMPY_NS_PER_VECTOR * vectors + NUMPY_NS_PER_CELL * cells) / 1e9
+
+
 def part2(trees: Trees) -> int:
+    """Count the squares at any rotation, with NumPy (day03_numpy.py), or
+    with sparse when the cost model says the map has so few trees for its
+    size that pairing them is cheaper.
+
+    NumPy's time depends on the map's size only and sparse's on its trees
+    only, so on a very sparse map sparse wins by any margin: a 10,000 x
+    10,000 map with 1,000 trees takes it about 0.1 s. Both run serially.
+    """
+    height, width = extent(columns_by_row(trees))
+    sparse = SPARSE_NS_PER_PAIR * sparse_pairs(len(trees)) / 1e9
+    if sparse < numpy_seconds(height, width):
+        return part2_sparse(trees)
+    return part2_numpy(trees)
+
+
+def part2_planned(trees: Trees) -> int:
     """Count the squares at any rotation, the way plan_part2 predicts is
     fastest with at most day03_parallel's default worker count, transposing
     the map first when the plan says so.
@@ -473,21 +506,10 @@ def part2(trees: Trees) -> int:
 class Day03(cli.Application):
     """Solve Day 3 for INPUT_FILE (default: input.txt next to this script)."""
 
-    processes = cli.SwitchAttr(
-        ["-j", "--processes"],
-        int,
-        default=os.process_cpu_count() or 1,
-        help="Most worker processes part 2 may use; the cost model decides",
-    )
-    verbose = cli.Flag(["-v", "--verbose"], help="Print the plan part 2 follows")
-
     @cli.positional(cli.ExistingFile)
     def main(self, input_file: LocalPath = HERE / "input.txt") -> None:
-        set_default_processes(self.processes)
         data = parse(input_file.read())
         print("Part 1:", part1(data))
-        if self.verbose:
-            print("Part 2 plan:", plan_part2(data))
         print("Part 2:", part2(data))
 
 

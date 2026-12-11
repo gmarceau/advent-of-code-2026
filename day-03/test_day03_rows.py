@@ -9,8 +9,8 @@ from hypothesis import strategies as st
 
 from day03 import (
     Trees,
-    part2,
     part2_by_rows,
+    part2_planned,
     plan_part2,
     plan_rows,
     plan_rows_as_given,
@@ -86,4 +86,4 @@ def test_part2_solves_a_clustered_map_row_by_row() -> None:
     plan = plan_part2(trees, max_processes=1)
     assert plan.algorithm == "rows"
     assert plan.rows is not None and {"sparse", "dense"} <= set(plan.rows.solvers)
-    assert part2(trees) == part2_sparse(trees)
+    assert part2_planned(trees) == part2_sparse(trees)
