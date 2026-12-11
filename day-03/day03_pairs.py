@@ -26,10 +26,11 @@ given row r, a square is its (c, a, b).
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
+from collections import Counter
 from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, NamedTuple
 
-from triefocals import count_by, group_by, map_values
+from triefocals import group_by, map_values
 
 from day03_grid import columns_by_row
 
@@ -107,15 +108,18 @@ def right_and_down_pairs_from_row(m: Marked, r: int) -> Iterator[tuple[int, int,
                     yield r, c, r2 - r, c2 - c
 
 
-def squares_by_marked_corners(m: Marked, row: int) -> Map[int, int]:
+def squares_by_marked_corners(m: Marked, row: int) -> Counter[int]:
     """k -> how many squares anchored at `row` that fit the map have exactly k
     marked corners, for k = 2, 3, 4 (missing when there are none).
 
     pair_squares finds a square once per pair of its marked corners, so
-    C(k, 2) times.
+    C(k, 2) times. Counted with collections.Counter, whose C loop is several
+    times faster here than triefocals' count_by, which calls back into
+    Python per square and builds an immutable Map: this is the complement
+    solver's innermost loop.
     """
-    pairs_found = count_by(pair_squares(m, row))
-    return count_by(map_values(pairs_found, PAIRS_TO_CORNERS.__getitem__))
+    pairs_found = Counter(pair_squares(m, row))
+    return Counter(PAIRS_TO_CORNERS[n] for n in pairs_found.values())
 
 
 def pair_squares(m: Marked, r: int) -> Iterator[Square]:

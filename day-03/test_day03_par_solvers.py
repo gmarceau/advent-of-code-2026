@@ -1,5 +1,5 @@
-"""Both part 2 solvers give the same count on worker processes as serially,
-and on forked workers neither sends the map with each partition, and their
+"""All three part 2 solvers give the same count on worker processes as serially,
+and on forked workers none sends the map with each partition, and their
 partitions stay small.
 
 test_day03_parallel checks .par itself on plain lambdas; this checks the
@@ -18,11 +18,12 @@ import pytest
 
 import day03_parallel
 from day03 import Trees
+from day03_complement import part2_complement
 from day03_dense import part2_dense
 from day03_sparse import part2_sparse
 
-SOLVERS = [part2_dense, part2_sparse]
-SOLVER_IDS = ["dense", "sparse"]
+SOLVERS = [part2_dense, part2_sparse, part2_complement]
+SOLVER_IDS = ["dense", "sparse", "complement"]
 
 
 def random_map(seed: int, height: int, width: int, density: float) -> Trees:

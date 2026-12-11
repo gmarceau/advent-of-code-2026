@@ -7,7 +7,9 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from day03 import Trees, part1, part2, transpose
+from unittest.mock import patch
+
+from day03 import SOLVERS, Plan, Trees, part1, part2, transpose
 from day03_dense import part2_dense
 from day03_sparse import part2_sparse
 
@@ -34,6 +36,17 @@ def dense_maps(draw: st.DrawFn) -> tuple[int, Trees]:
 
 
 any_map = st.one_of(maps(), dense_maps())
+
+
+@st.composite
+def maps_of_any_density(draw: st.DrawFn) -> Trees:
+    """A map of up to 12 x 12 with each cell a tree at a drawn density from
+    1% to 100%, so that each of the three algorithms has maps it suits."""
+    height, width = draw(st.integers(1, 12)), draw(st.integers(1, 12))
+    density = draw(st.floats(0.01, 1.0))
+    cells = height * width
+    flips = draw(st.lists(st.floats(0, 1), min_size=cells, max_size=cells))
+    return {divmod(i, width) for i, f in enumerate(flips) if f < density}
 
 
 @st.composite
@@ -148,6 +161,21 @@ def test_dense_matches_sparse(m: tuple[int, Trees]) -> None:
 def test_part2_matches_sparse(m: tuple[int, Trees]) -> None:
     _, trees = m
     assert part2(trees) == part2_sparse(trees)
+
+
+@given(maps_of_any_density())
+def test_part2_matches_sparse_at_any_density(trees: Trees) -> None:
+    assert part2(trees) == part2_sparse(trees)
+
+
+@given(maps_of_any_density(), st.sampled_from(sorted(SOLVERS)), st.booleans())
+def test_part2_matches_sparse_whichever_plan(
+    trees: Trees, algorithm: str, transposed: bool
+) -> None:
+    # The plan forced, so every algorithm and orientation runs through part2.
+    plan = Plan(algorithm, 1, 0.0, transposed)
+    with patch("day03.plan_part2", return_value=plan):
+        assert part2(trees) == part2_sparse(trees)
 
 
 @given(st.one_of(any_map.map(lambda m: m[1]), long_maps()))
