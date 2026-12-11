@@ -94,8 +94,8 @@ def test_part2_on_worker_processes(
     grid: str, dense: bool, squares: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # With free startup, the plan puts even these tiny maps on workers.
-    monkeypatch.setattr(day03, "STARTUP_SECONDS", 0.0)
-    monkeypatch.setattr(day03, "STARTUP_SECONDS_PER_WORKER", 0.0)
+    monkeypatch.setattr(day03, "startup_seconds", lambda processes: 0.0)
+    monkeypatch.setattr(day03, "SHIP_NS_PER_BYTE", 0.0)
     trees = parse(grid)
     assert dense_is_faster(trees) == dense  # so that both algorithms run
     assert plan_part2(trees, max_processes=2).processes == 2
