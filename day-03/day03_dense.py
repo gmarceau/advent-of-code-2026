@@ -1,21 +1,17 @@
 """Day 3 part 2, dense: try every edge vector on row bitmasks.
 
 The unit of work is one row operation: an edge vector tried at one top row.
-They all cost about the same, so the work is cut into tasks of nearly equal
-cost in one pass: lay the row operations end to end and cut at every
-multiple of total / tasks. A task is sent to its worker as its two cuts, a
-(lo, hi) pair of row operation numbers, and the worker turns it into pieces:
-a cut can fall inside a vector's rows, so a task is a few pieces, each a
+They all cost about the same, so each vector is a segment for day03_cuts,
+one unit and one unit of cost per top row, and a piece of a task is a
 vector and a range of its top rows.
 """
 
 from __future__ import annotations
 
-from bisect import bisect_right
 from collections.abc import Iterator
-from itertools import accumulate, pairwise, takewhile
 from typing import TYPE_CHECKING
 
+from day03_cuts import Cut, Segment, pieces_between, plan_cuts
 from day03_grid import columns_by_row, extent
 from day03_parallel import Tasks, default_processes
 
@@ -26,7 +22,6 @@ if TYPE_CHECKING:
 type Vector = tuple[int, int]
 type Piece = tuple[Vector, range]  # an edge vector, and the top rows to try it at
 type Task = list[Piece]
-type Cut = tuple[int, int]  # row operations lo .. hi - 1, a task before expansion
 
 TASKS_PER_WORKER = 3
 """Tasks per worker process: a worker that finishes early picks up another
@@ -44,70 +39,36 @@ def part2_dense(trees: Trees) -> int:
     columns = columns_by_row(trees)
     height, width = extent(columns)
     masks = row_bitmasks(columns, height)
-    vectors, starts = number_line(height, width)
+    vectors = list(edge_vectors(height, width))
+    segments = vector_segments(vectors, height)
     tasks_wanted = max(1, default_processes()) * TASKS_PER_WORKER
     # Only the (lo, hi) pairs are sent per partition; masks, vectors and
-    # starts travel with the closure, which .par ships once per process.
+    # segments travel with the closure, which .par ships once per process.
     return (
-        plan_cuts(starts[-1], tasks_wanted)
-        .par.map(
-            lambda cut: squares_in_task(masks, pieces_between(vectors, starts, *cut))
-        )
+        plan_cuts(segments, tasks_wanted)
+        .par.map(lambda cut: squares_in_task(masks, task_at(vectors, segments, cut)))
         .sum()
     )
 
 
 def plan_tasks(height: int, width: int, tasks_wanted: int) -> list[Task]:
     """Every row operation, cut into `tasks_wanted` tasks of nearly equal cost,
-    each expanded into its pieces: plan_cuts and pieces_between together, as
-    part2_dense's workers see them."""
-    vectors, starts = number_line(height, width)
-    return [
-        pieces_between(vectors, starts, lo, hi)
-        for lo, hi in plan_cuts(starts[-1], tasks_wanted)
-    ]
-
-
-def number_line(height: int, width: int) -> tuple[list[Vector], list[int]]:
-    """The row operations laid end to end: each vector of edge_vectors at each
-    of its top rows 0 .. height - (dr + dc) - 1, in order. Vector i holds the
-    numbers starts[i] .. starts[i + 1] - 1; starts[-1] is the total."""
+    each expanded into its pieces, as part2_dense's workers see them."""
     vectors = list(edge_vectors(height, width))
-    starts = [0, *accumulate(height - dr - dc for dr, dc in vectors)]
-    return vectors, starts
+    segments = vector_segments(vectors, height)
+    cuts = plan_cuts(segments, tasks_wanted)
+    return [task_at(vectors, segments, cut) for cut in cuts]
 
 
-def plan_cuts(total: int, tasks_wanted: int) -> Tasks[Cut]:
-    """Row operations 0 .. total - 1 cut into `tasks_wanted` tasks of nearly
-    equal cost, each as its (lo, hi) pair.
-
-    Cuts fall at the multiples of total / tasks_wanted, not at target past
-    the previous cut, so rounding to whole rows never adds up: no task is
-    more than one row operation off. With fewer row operations than
-    `tasks_wanted`, there is one task per row operation, so fewer tasks than
-    wanted.
-    """
-    n = min(tasks_wanted, total)
-    # With n <= total the integer cuts are strictly increasing: no empty task.
-    cuts = [k * total // n for k in range(n + 1)] if n else []
-    return Tasks(pairwise(cuts))
+def vector_segments(vectors: list[Vector], height: int) -> list[Segment]:
+    """Each vector as a segment: one unit per top row 0 .. height - (dr + dc) - 1,
+    each costing one."""
+    return [(height - dr - dc, height - dr - dc) for dr, dc in vectors]
 
 
-def pieces_between(
-    vectors: list[Vector], starts: list[int], lo: int, hi: int
-) -> Task:
-    """The row operations numbered lo .. hi - 1 on the number line where vector
-    i holds the numbers starts[i] .. starts[i + 1] - 1, as pieces."""
-    first = bisect_right(starts, lo) - 1
-    overlaps = (
-        (vectors[i], range(max(lo, starts[i]), min(hi, starts[i + 1])), starts[i])
-        for i in takewhile(lambda i: starts[i] < hi, range(first, len(vectors)))
-    )
-    return [
-        (vector, range(numbers.start - start, numbers.stop - start))
-        for vector, numbers, start in overlaps
-        if numbers
-    ]
+def task_at(vectors: list[Vector], segments: list[Segment], cut: Cut) -> Task:
+    """The row operations between the cut's two positions, as pieces."""
+    return [(vectors[i], rows) for i, rows in pieces_between(segments, *cut)]
 
 
 def squares_in_task(masks: list[int], task: Task) -> int:

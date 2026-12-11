@@ -1,5 +1,5 @@
 """Tests for part 2 row by row: the row summary, the per-row decomposition
-under any assignment of solvers, the cost model's choices, and the planner."""
+under any assignment of solvers, and the cost model's choices."""
 
 import random
 from collections import Counter
@@ -17,7 +17,7 @@ from day03 import (
     row_summary,
 )
 from day03_grid import columns_by_row, extent
-from day03_rows import Segment, Solver, part2_rows, pieces_between, plan_cuts
+from day03_rows import Solver, part2_rows
 from day03_sparse import part2_sparse
 from test_day03_properties import maps_of_any_density
 
@@ -75,45 +75,6 @@ def test_half_full_map_is_all_dense() -> None:
 def test_nearly_full_map_is_mostly_complement() -> None:
     counts = Counter(plan_rows(uniform(141, 0.99)).solvers)
     assert counts["complement"] > 0.75 * 141
-
-
-segment_lists = st.lists(
-    st.tuples(
-        st.sampled_from(SOLVER_NAMES),
-        st.integers(1, 30),
-        st.floats(0, 1000, allow_nan=False),
-    ),
-    max_size=40,
-).map(
-    lambda rows: [
-        Segment(r, solver, units if solver == "dense" else 1, cost)
-        for r, (solver, units, cost) in enumerate(rows)
-    ]
-)
-
-
-@given(segment_lists, st.integers(1, 30))
-def test_planner_covers_every_unit_once_in_balanced_tasks(
-    segments: list[Segment], wanted: int
-) -> None:
-    cuts = plan_cuts(segments, wanted)
-    tasks = [pieces_between(segments, *cut) for cut in cuts]
-    assert len(tasks) <= wanted
-    assert all(tasks)
-    covered = Counter((p.row, u) for task in tasks for p in task for u in p.units)
-    expected = {(s.row, u) for s in segments for u in range(s.units)}
-    assert set(covered) == expected and set(covered.values()) <= {1}
-
-    def unit_cost(row: int) -> float:
-        s = segments[row]
-        return s.cost / s.units
-
-    total = sum(s.cost for s in segments)
-    biggest = max((unit_cost(s.row) for s in segments), default=0)
-    costs = [sum(unit_cost(p.row) * len(p.units) for p in task) for task in tasks]
-    if len(tasks) == wanted:
-        # every cut within half a unit of its target
-        assert all(abs(c - total / wanted) <= biggest + 1e-6 for c in costs)
 
 
 def test_part2_solves_a_clustered_map_row_by_row() -> None:

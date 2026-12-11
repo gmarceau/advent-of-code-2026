@@ -6,34 +6,29 @@ be solved with sparse on some rows, dense on others and complement on the
 rest, and the counts add up. day03.py's cost model picks the solver of each
 row; this module runs the choice.
 
-The work is cut into tasks the way day03_dense cuts row operations, with
-each row a segment of its predicted cost: lay the segments end to end and
-cut near every multiple of total / tasks. A sparse or complement row is one
+The work is cut into tasks by day03_cuts, as day03_dense's is, with each
+row a segment of its predicted cost. A sparse or complement row is one
 indivisible unit, so a cut snaps to its nearer end; a dense row is one unit
-per edge vector, so a cut can fall between two of its vectors. Tasks travel
-as their two cut positions and the worker expands them into pieces.
+per edge vector, so a cut can fall between two of its vectors.
 """
 
 from __future__ import annotations
 
-from bisect import bisect_right
 from collections.abc import Sequence
-from itertools import accumulate, pairwise
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from day03_complement import squares_from_row
+from day03_cuts import Cut, Segment as Span, pieces_between, plan_cuts
 from day03_dense import corners_at, row_bitmasks
 from day03_grid import columns_by_row, extent
 from day03_pairs import Marked, full_squares, marked
-from day03_parallel import Tasks, default_processes
+from day03_parallel import default_processes
 
 if TYPE_CHECKING:
     from day03 import Trees
 
 type Solver = Literal["sparse", "dense", "complement"]
 type Vector = tuple[int, int]
-type Position = tuple[int, int]  # (segment, unit within it); (i, units) == (i + 1, 0)
-type Cut = tuple[Position, Position]
 
 TASKS_PER_WORKER = 3
 """As in day03_dense: a worker that finishes early picks up another task."""
@@ -76,10 +71,11 @@ def part2_rows(trees: Trees, solvers: Sequence[Solver], costs: Sequence[float]) 
     maps = build_maps(trees, solvers)
     height, width = maps.height, maps.width
     segments = row_segments(solvers, costs, height, width)
+    spans = [(s.units, s.cost) for s in segments]
     tasks_wanted = max(1, default_processes()) * TASKS_PER_WORKER
     return (
-        plan_cuts(segments, tasks_wanted)
-        .par.map(lambda cut: squares_in_task(maps, pieces_between(segments, *cut)))
+        plan_cuts(spans, tasks_wanted)
+        .par.map(lambda cut: squares_in_task(maps, task_at(segments, spans, cut)))
         .sum()
     )
 
@@ -138,47 +134,12 @@ def row_segments(
     return [s for s in segments if s.units]
 
 
-def plan_cuts(segments: list[Segment], tasks_wanted: int) -> Tasks[Cut]:
-    """The segments cut into at most `tasks_wanted` tasks of nearly equal
-    cost, each as its (lo, hi) positions.
-
-    Each cut is the unit boundary nearest to a multiple of total /
-    tasks_wanted, so no task is more than one unit off its share. Cuts that
-    land on the same boundary would make empty tasks, which are left out.
-    """
-    if not segments:
-        return Tasks()
-    starts = list(accumulate((s.cost for s in segments), initial=0.0))
-    total = starts[-1]
-    n = max(1, tasks_wanted)
-    inner = [nearest_boundary(segments, starts, k * total / n) for k in range(1, n)]
-    cuts = [(0, 0), *inner, (len(segments), 0)]
-    return Tasks((lo, hi) for lo, hi in pairwise(cuts) if lo != hi)
-
-
-def nearest_boundary(
-    segments: list[Segment], starts: list[float], x: float
-) -> Position:
-    """The unit boundary nearest to x on the number line, as a position with
-    the unit below the segment's count, so that equal positions are equal."""
-    i = min(bisect_right(starts, x) - 1, len(segments) - 1)
-    segment = segments[i]
-    unit_cost = segment.cost / segment.units
-    j = round((x - starts[i]) / unit_cost) if unit_cost > 0 else 0
-    j = max(0, min(segment.units, j))
-    return (i + 1, 0) if j == segment.units else (i, j)
-
-
-def pieces_between(segments: list[Segment], lo: Position, hi: Position) -> list[Piece]:
-    """The units from position lo up to hi, as pieces."""
-    (i0, j0), (i1, j1) = lo, hi
-    pieces = []
-    for i in range(i0, min(i1 + 1, len(segments))):
-        segment = segments[i]
-        units = range(j0 if i == i0 else 0, j1 if i == i1 else segment.units)
-        if units:
-            pieces.append(Piece(segment.row, segment.solver, units))
-    return pieces
+def task_at(segments: list[Segment], spans: list[Span], cut: Cut) -> list[Piece]:
+    """The units between the cut's two positions, as pieces of their rows."""
+    return [
+        Piece(segments[i].row, segments[i].solver, units)
+        for i, units in pieces_between(spans, *cut)
+    ]
 
 
 def squares_in_task(maps: Maps, pieces: list[Piece]) -> int:
