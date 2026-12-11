@@ -1,7 +1,7 @@
 """Time part2_sparse, part2_dense and part2_complement on random maps, from small grids up to
 runs of about LIMIT seconds each, and fit the cost model that part2 uses.
 
-    uv run python day-03/bench_day03.py [--limit 30] [-j PROCESSES] [--out FILE]
+    uv run python day-03/bench_day03.py [--limit 20] [-j PROCESSES] [--out FILE]
 
 With -j over 1 it times the parallel versions, and the fitted costs are then
 per unit of work on that many processes.
@@ -127,6 +127,21 @@ def plans() -> list[Plan]:
         for n in COMPLEMENT_SIZES
     ]
     return grid + sparse + dense + complement
+
+
+def trimmed(todo: list[Plan], limit: float) -> list[Plan]:
+    """`todo`, each series cut after its first run that the cost model
+    predicts takes over `limit` seconds. Runs still stop a series early when
+    one actually takes over `limit`."""
+    over: set[str] = set()
+    kept = []
+    for plan in todo:
+        if plan.series in over:
+            continue
+        kept.append(plan)
+        if plan.predicted > limit:
+            over.add(plan.series)
+    return kept
 
 
 def random_map(n: int, density: float, seed: int = 0) -> Trees:
@@ -270,19 +285,21 @@ class BenchDay03(cli.Application):
     only = cli.SwitchAttr("--only", str, default=None,
                           help="Time just this algorithm (sparse, dense or complement)")
 
-    limit = cli.SwitchAttr("--limit", float, default=30.0, help="Seconds per run to stop a series at")
+    limit = cli.SwitchAttr("--limit", float, default=20.0,
+                           help="Seconds per run to stop a series at (default 20: about 5 min "
+                                "in all, serial on the M1)")
     processes = cli.SwitchAttr(["-j", "--processes"], int, default=1,
                                help="Worker processes; over 1 times the parallel versions")
     out = cli.SwitchAttr("--out", cli.NonexistentPath, default=None,
                          help="CSV to write the runs to (default: bench_results-jN.csv here)")
 
     def main(self) -> None:
-        todo = [p for p in plans() if self.only in (None, p.algorithm)]
+        todo = trimmed([p for p in plans() if self.only in (None, p.algorithm)], self.limit)
         solve = solvers(self.processes)
         # Predicted seconds, assuming perfect speedup: only for the progress bar.
         total = sum(p.predicted for p in todo) / self.processes
-        say(f"{len(todo)} runs planned, at most about {total / 60:.0f} min "
-            f"on {self.processes} processes; most series stop sooner")
+        say(f"{len(todo)} runs planned, about {total / 60:.0f} min "
+            f"on {self.processes} processes, as day03.py predicts")
         runs: list[Run] = []
         stopped: set[str] = set()
         out: LocalPath = local.path(self.out or HERE / f"bench_results-j{self.processes}.csv")

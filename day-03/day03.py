@@ -1,5 +1,6 @@
 """Advent of Code 2026, Day 3: Foggy Forest. See problem.md."""
 
+import multiprocessing
 import os
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -77,29 +78,47 @@ def part1(trees: Trees) -> int:
 # Cost model. All of it is specific to the machine: rerun the benchmarks on the
 # one that runs part 2 and paste their fits here.
 #
-# Serial, fitted by bench_day03.py on random maps up to 38 s (8-core M1,
-# CPython 3.13); the dense constants then got 15% added for the more readable
-# version of part2_dense.
-SPARSE_NS_PER_PAIR = 478
-DENSE_NS_PER_ROW_OP = 344
-DENSE_NS_PER_ROW_OP_PER_COLUMN = 0.54  # wider rows make each int op slower
+# Serial, all three algorithms, fitted by one run of bench_day03.py (limit
+# 20 s, 3.5 min in all) on random maps on the 8-core M1, CPython 3.13, quiet
+# (load average about 2.6). Actual over predicted: 0.85 to 1.21. Sparse is
+# about 20% dearer per pair at 1% density than at 10%; this is the fit over
+# both.
+SPARSE_NS_PER_PAIR = 264
+DENSE_NS_PER_ROW_OP = 304
+DENSE_NS_PER_ROW_OP_PER_COLUMN = 0.175  # wider rows make each int op slower
 #
-# Complement, fitted by bench_day03.py --only complement on nearly full
-# random maps, n = 40 to 850, runs up to 20 s, on the same M1 while busy
-# (load average about 17), so expect 0.7x to 1.4x on single runs. With these,
-# complement beats dense below about 450 holes at n = 141 (97.8% full) and
-# 7,900 at n = 740 (98.6% full).
-COMPLEMENT_NS_PER_SQUARE_FOUND = 804
-COMPLEMENT_NS_PER_HOLE_ROW = 227
-COMPLEMENT_NS_PER_CELL = 1371  # listing the holes walks the whole map
+# Complement, on nearly full maps, n = 40 to 1000. With these, complement
+# beats dense below about 580 holes at n = 141 (97.1% full) and
+# 9,200 at n = 740 (98.3% full).
+COMPLEMENT_NS_PER_SQUARE_FOUND = 314
+COMPLEMENT_NS_PER_HOLE_ROW = 514
+COMPLEMENT_NS_PER_CELL = 618  # listing the holes walks the whole map
 #
-# Parallel, fitted by bench_day03_scaling.py. Provisional: measured on the M1
-# while other programs kept it busy (load average 24), so about 3 of its 8
-# cores were free.
-STARTUP_SECONDS = 0.226
-STARTUP_SECONDS_PER_WORKER = 0.0324
-FAST_WORKERS = 2  # workers that each run at full single-core speed
-SLOW_WORKER_SPEED = 0.23  # what each worker past those adds, in cores
+# Parallel, fitted by bench_day03_scaling.py --target 8 on the M1 (4
+# performance and 4 efficiency cores) with load average about 2 before each
+# run, once with spawn, its default, and once with fork forced. The cores give
+# the same capacity either way: 3 workers at full speed (a fourth performance
+# core keeps the machine itself running), then about a quarter core each.
+FAST_WORKERS = 3  # workers that each run at full single-core speed
+SLOW_WORKER_SPEED = 0.24  # what each worker past those adds, in cores
+#
+# Starting the pool depends on how its workers start: a forked worker is a
+# copy of this process, a spawned one a fresh interpreter that imports the
+# solvers. Forkserver is not measured; it is counted as spawn.
+STARTUP_SECONDS = {"fork": 0.003, "spawn": 0.124, "forkserver": 0.124}
+STARTUP_SECONDS_PER_WORKER = {"fork": 0.0019, "spawn": 0.016, "forkserver": 0.016}
+#
+# Getting f to the workers (see day03_parallel): free with fork, which they
+# inherit; otherwise one dill dump of f's closure in the parent, then one
+# load in each worker, all at once.
+SHIP_NS_PER_BYTE = 218  # the dump, about 205, and one load, about 13
+#
+# The size of that closure, fitted on random maps: each solver closes over
+# its marked cells (day03_pairs.marked), and dense over its row bitmasks
+# and every edge vector.
+SPARSE_BYTES_PER_TREE = 18
+COMPLEMENT_BYTES_PER_HOLE = 19
+DENSE_BYTES_PER_VECTOR = 11.6  # plus a bit per cell for the bitmasks
 
 
 @dataclass(frozen=True)
@@ -160,6 +179,38 @@ def serial_seconds(trees: Trees) -> dict[Candidate, float]:
     }
 
 
+def shipped_bytes(trees: Trees) -> dict[Candidate, float]:
+    """The cost model's size of the closure each algorithm's .par ships to
+    its workers, for the same candidates as serial_seconds."""
+    height, width = extent(columns_by_row(trees))
+    t = len(trees)
+    side = min(height, width)
+    dense = DENSE_BYTES_PER_VECTOR * side * (side - 1) / 2 + height * width / 8
+    complement = COMPLEMENT_BYTES_PER_HOLE * hole_count(t, height, width)
+    return {
+        ("sparse", False): SPARSE_BYTES_PER_TREE * t,
+        ("dense", False): dense,
+        ("dense", True): dense,
+        ("complement", False): complement,
+        ("complement", True): complement,
+    }
+
+
+def startup_seconds(processes: int) -> float:
+    """The cost model's time to start a pool of `processes` workers, the way
+    this platform starts them."""
+    method = multiprocessing.get_start_method()
+    return STARTUP_SECONDS[method] + STARTUP_SECONDS_PER_WORKER[method] * processes
+
+
+def ship_seconds(shipped: float) -> float:
+    """The cost model's time to get a closure of `shipped` bytes to the
+    workers: nothing when they are forked, since they inherit it."""
+    if multiprocessing.get_start_method() == "fork":
+        return 0.0
+    return SHIP_NS_PER_BYTE * shipped / 1e9
+
+
 def capacity(processes: int) -> float:
     """How many cores' worth of work `processes` workers do at once."""
     return min(processes, FAST_WORKERS) + SLOW_WORKER_SPEED * max(
@@ -167,11 +218,11 @@ def capacity(processes: int) -> float:
     )
 
 
-def parallel_seconds(serial: float, processes: int) -> float:
+def parallel_seconds(serial: float, processes: int, shipped: float = 0.0) -> float:
     """The cost model's time for work that takes `serial` seconds in one
-    process, done on `processes` workers: their startup, then the work."""
-    startup = STARTUP_SECONDS + STARTUP_SECONDS_PER_WORKER * processes
-    return startup + serial / capacity(processes)
+    process, done on `processes` workers that need a closure of `shipped`
+    bytes: their startup, getting them the closure, then the work."""
+    return startup_seconds(processes) + ship_seconds(shipped) + serial / capacity(processes)
 
 
 def plan_part2(trees: Trees, max_processes: int | None = None) -> Plan:
@@ -185,11 +236,17 @@ def plan_part2(trees: Trees, max_processes: int | None = None) -> Plan:
         max_processes = default_processes()
     usable = min(max_processes, os.process_cpu_count() or 1)
     serial = serial_seconds(trees)
+    shipped = shipped_bytes(trees)
     plans = [
         Plan(algorithm, 1, seconds, transposed)
         for (algorithm, transposed), seconds in serial.items()
     ] + [
-        Plan(algorithm, p, parallel_seconds(seconds, p), transposed)
+        Plan(
+            algorithm,
+            p,
+            parallel_seconds(seconds, p, shipped[algorithm, transposed]),
+            transposed,
+        )
         for (algorithm, transposed), seconds in serial.items()
         for p in range(2, usable + 1)
     ]
