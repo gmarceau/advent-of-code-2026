@@ -1,6 +1,9 @@
 """Advent of Code 2026, Day 6: Obscured Airfield. See problem.md."""
 
-from collections.abc import Iterable, Iterator
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
 from functools import reduce
 
 import pydash as _
@@ -14,6 +17,24 @@ Line = tuple[int, tuple[int, ...]]  # a light, and the lights listed after its d
 Manual = tuple[Line, ...]
 Graph = Map[int, frozenset[int]]
 Set = Map[int, bool]  # a persistent set
+
+
+@dataclass(frozen=True)
+class Point:
+    x: int
+    y: int
+
+    def __add__(self, other: Point) -> Point:
+        return Point(self.x + other.x, self.y + other.y)
+
+    def __sub__(self, other: Point) -> Point:
+        return Point(self.x - other.x, self.y - other.y)
+
+
+Layout = Map[int, Point]  # light -> its coordinates
+
+# Where the lighting system's method puts lights 1, 2 and 3.
+ANCHORS: Layout = Map({1: Point(47, 30), 2: Point(29, 59), 3: Point(56, 35)})
 
 
 def parse_line(line: str) -> Line:
@@ -74,31 +95,102 @@ def corners_among(graph: Graph, lights: Iterable[int]) -> Iterator[int]:
     return (light for light in lights if is_corner(graph, light))
 
 
-def middle(graph: Graph) -> int:
-    # Start from any corner of the grid.
-    first_corner = next(corners_among(graph, graph))
-    # Walk out from it until a ring reaches another corner. In a grid, wires
-    # count the Manhattan distance, so that ring is the diagonal joining the
-    # two neighbouring corners, and the center lies on it.
-    diagonal_depth, diagonal, next_corner = next(
-        (depth, ring, corner)
-        for depth, ring in numbered_layers(graph, first_corner)
-        for corner in corners_among(graph, ring - {first_corner})
+def distances(graph: Graph, start: int) -> Map[int, int]:
+    """The number of wires from `start` to every light."""
+    return Map((light, depth) for depth, ring in numbered_layers(graph, start) for light in ring)
+
+
+def neighbouring_corner(graph: Graph, corner: int) -> tuple[int, int]:
+    """The nearest other corner, with the number of wires to it: one side of the grid."""
+    return next(
+        (depth, other)
+        for depth, ring in numbered_layers(graph, corner)
+        for other in corners_among(graph, ring - {corner})
     )
-    # The ring at the same depth around that neighbouring corner is the other diagonal.
-    other_diagonal = _.nth(layers(graph, next_corner), diagonal_depth)
-    assert other_diagonal is not None
+
+
+def middle(graph: Graph) -> int:
+    # Start from any corner of the grid, and find a neighbouring corner one side away.
+    first_corner = next(corners_among(graph, graph))
+    side, next_corner = neighbouring_corner(graph, first_corner)
+    # In a grid, wires count the Manhattan distance, so the lights one side
+    # away from a corner form the diagonal joining its two neighbouring
+    # corners. The center lies on the diagonals of both corners.
+    diagonal = _.nth(layers(graph, first_corner), side)
+    other_diagonal = _.nth(layers(graph, next_corner), side)
+    assert diagonal is not None and other_diagonal is not None
     # The two diagonals cross at exactly one light: the center.
     (center,) = diagonal & other_diagonal
     return center
+
+
+def lay_out(graph: Graph) -> Layout:
+    """Coordinates for every light, in some orientation of the grid."""
+    # Put a corner at the origin, and its neighbouring corner up the y axis.
+    origin = next(corners_among(graph, graph))
+    side, corner = neighbouring_corner(graph, origin)
+    # A light at (x, y) is x + y wires from the origin, and x + (side - y)
+    # wires from the other corner. Solve those two for x and y.
+    from_origin = distances(graph, origin)
+    from_corner = distances(graph, corner)
+
+    def position(light: int) -> Point:
+        here, there = from_origin[light], from_corner[light]
+        return Point((here + there - side) // 2, (here - there + side) // 2)
+
+    return Map((light, position(light)) for light in graph)
+
+
+# The eight ways to flip and turn a square.
+Symmetry = Callable[[Point], Point]
+SYMMETRIES: tuple[Symmetry, ...] = (
+    lambda p: Point(p.x, p.y),  # as it is
+    lambda p: Point(-p.y, p.x),  # a quarter turn
+    lambda p: Point(-p.x, -p.y),  # a half turn
+    lambda p: Point(p.y, -p.x),  # three quarter turns
+    lambda p: Point(p.x, -p.y),  # flipped, then each of the turns
+    lambda p: Point(p.y, p.x),
+    lambda p: Point(-p.x, p.y),
+    lambda p: Point(-p.y, -p.x),
+)
+
+
+def turn_and_shift(layout: Layout, symmetry: Symmetry, anchors: Layout) -> Layout:
+    """The layout flipped and turned by `symmetry`, then shifted so one anchor lands."""
+    # Flip and turn every light about the origin. The shape of the grid is
+    # unchanged; only its orientation is.
+    turned = Map((light, symmetry(point)) for light, point in layout.items())
+    # Any one anchor will do to pin the position: take the first.
+    anchor, target = next(iter(anchors.items()))
+    # The shift is how far that anchor still is from where it must go.
+    shift = target - turned[anchor]
+    # Slide the whole grid by that shift, which puts that anchor on its target.
+    return Map((light, point + shift) for light, point in turned.items())
+
+
+def orient(layout: Layout, anchors: Layout) -> Layout:
+    """The one placement of the layout that puts every anchor light on its coordinates."""
+    # Each of the eight symmetries gives a placement where one anchor lands.
+    placements = (turn_and_shift(layout, symmetry, anchors) for symmetry in SYMMETRIES)
+    # The other anchors land only when the orientation is the right one. The
+    # placements are built lazily, so the search stops at the first that fits.
+    return next(
+        placement
+        for placement in placements
+        if all(placement[light] == point for light, point in anchors.items())
+    )
 
 
 def part1(data: Manual) -> int:
     return middle(build_graph(data))
 
 
-def part2(data: Manual) -> int:
-    raise NotImplementedError
+def part2(data: Manual, anchors: Layout = ANCHORS, light: int = 2026) -> str:
+    # Give every light coordinates from the wiring alone, in some orientation.
+    layout = lay_out(build_graph(data))
+    # Flip, turn and shift that layout onto the anchors, then find the light.
+    point = orient(layout, anchors)[light]
+    return f"{point.x},{point.y}"
 
 
 class Day06(cli.Application):

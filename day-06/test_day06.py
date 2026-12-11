@@ -2,7 +2,18 @@ import pytest
 from immutables import Map
 from plumbum import local
 
-from day06 import build_graph, layers, numbered_layers, parse, part1, part2
+from day06 import (
+    Point,
+    build_graph,
+    distances,
+    lay_out,
+    layers,
+    numbered_layers,
+    parse,
+    part1,
+    part2,
+    wires,
+)
 
 HERE = local.path(__file__).dirname
 EXAMPLE = parse((HERE / "example.txt").read())
@@ -61,9 +72,26 @@ def test_part1_example() -> None:
 
 @pytest.mark.skipif(not INPUT_FILE.exists(), reason="input.txt is not committed")
 def test_part1_input() -> None:
-    assert part1(parse(INPUT_FILE.read())) == 930  # not yet submitted
+    assert part1(parse(INPUT_FILE.read())) == 930  # accepted
 
 
-@pytest.mark.skip(reason="part 2 not revealed yet")
+def test_distances() -> None:
+    assert distances(GRAPH, 7) == Map({7: 0, 5: 1, 8: 1, 2: 2, 3: 2, 6: 2, 1: 3, 9: 3, 4: 4})
+
+
+def test_lay_out() -> None:
+    layout = lay_out(GRAPH)
+    assert set(layout.values()) == {Point(x, y) for x in range(3) for y in range(3)}
+    for light, other in wires(EXAMPLE):
+        step = layout[light] - layout[other]
+        assert abs(step.x) + abs(step.y) == 1
+
+
 def test_part2_example() -> None:
-    assert part2(EXAMPLE) == 0
+    anchors = Map({1: Point(11, 20), 2: Point(10, 22), 3: Point(12, 20)})
+    assert part2(EXAMPLE, anchors, light=7) == "12,22"
+
+
+@pytest.mark.skipif(not INPUT_FILE.exists(), reason="input.txt is not committed")
+def test_part2_input() -> None:
+    assert part2(parse(INPUT_FILE.read())) == "32,44"  # accepted
