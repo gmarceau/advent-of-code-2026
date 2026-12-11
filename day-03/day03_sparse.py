@@ -2,74 +2,25 @@
 
 from __future__ import annotations
 
-from bisect import bisect_left
-from collections.abc import Iterator
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
-from day03_grid import columns_by_row
+from day03_grid import columns_by_row, extent
+from day03_pairs import full_squares, marked
 from day03_parallel import Tasks
 
 if TYPE_CHECKING:
     from day03 import Trees
-    from day03_grid import Columns
-
-
-class SparseData(NamedTuple):
-    """What `squares_from_row` reads: the trees, by position and by row."""
-
-    trees: Trees  # to look up a square's far corners
-    columns: Columns  # the same trees, by row
-    rows: list[int]  # the rows that hold trees, top to bottom
 
 
 def part2_sparse(trees: Trees) -> int:
-    """Try every pair of trees as the square's right-and-down edge.
+    """Try every pair of trees as the square's right-and-down edge, with
+    day03_pairs' engine, the trees marked.
 
     O(T^2) in the number of trees T, whatever the size of the map. The rows
-    run as tasks on day03_parallel's default worker count.
+    that hold trees run as tasks on day03_parallel's default worker count.
     """
-    data, rows = data_and_rows(trees)
-    return rows.par.map(lambda row: squares_from_row(data, row)).sum()
-
-
-def data_and_rows(trees: Trees) -> tuple[SparseData, Tasks[int]]:
-    """The data for `squares_from_row`, and its tasks: every row that holds trees."""
-    columns = columns_by_row(trees)
-    rows = sorted(columns)
-    return SparseData(trees, columns, rows), Tasks(rows)
-
-
-def squares_from_row(data: SparseData, row: int) -> int:
-    """The squares whose right-and-down edge starts in `row`."""
-    trees = data.trees
-    return sum(
-        far_corners_have_trees(trees, r, c, dr, dc)
-        for r, c, dr, dc in right_and_down_pairs_from_row(data, row)
-    )
-
-
-def right_and_down_pairs_from_row(
-    data: SparseData, r: int
-) -> Iterator[tuple[int, int, int, int]]:
-    """Every (r, c, dr, dc): a tree at (r, c), in row r, and another at
-    (r + dr, c + dc) with dc > 0 and dr >= 0, i.e. strictly right and level or
-    below.
-
-    Only rows that hold trees are visited, so empty space costs nothing.
-    """
-    starts = data.columns[r]
-    for r2 in data.rows[bisect_left(data.rows, r) :]:
-        ends = data.columns[r2]
-        for c in starts:
-            for c2 in ends:
-                if c2 > c:
-                    yield r, c, r2 - r, c2 - c
-
-
-def far_corners_have_trees(trees: Trees, r: int, c: int, dr: int, dc: int) -> bool:
-    """Whether the square on the edge (r, c) -> (r + dr, c + dc) has trees
-    at its other two corners."""
-    return {(r + dc, c - dr), (r + dr + dc, c + dc - dr)} <= trees
+    m = marked(trees, *extent(columns_by_row(trees)))
+    return Tasks(m.rows).par.map(lambda row: full_squares(m, row)).sum()
 
 
 def sparse_pairs(tree_count: int) -> float:
