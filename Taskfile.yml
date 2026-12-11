@@ -20,3 +20,9 @@ tasks:
   day3:
     cmds:
       - uv run python day-03/day03.py {{.CLI_ARGS}}
+  day5:
+    cmds:
+      - uv run python day-05/day05.py {{.CLI_ARGS}}
+  day6:
+    cmds:
+      - uv run python day-06/day06.py {{.CLI_ARGS}}

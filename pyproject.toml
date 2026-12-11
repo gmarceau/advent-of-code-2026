@@ -5,6 +5,7 @@ requires-python = ">=3.13"
 dependencies = [
     "numpy>=2.5.5",
     "plumbum>=2.0.2",
+    "pydash",
     "pyfunctional>=1.5.0",
     "triefocals",
 ]
@@ -21,6 +22,7 @@ package = false
 
 [tool.uv.sources]
 triefocals = { path = "../triefocals", editable = true }
+pydash = { path = "../pydash", editable = true }
 
 [tool.pytest.ini_options]
 addopts = "-p no:cacheprovider"
