@@ -87,6 +87,11 @@ def test_part2_examples(grid: str, squares: int) -> None:
     assert part2(parse(grid)) == squares
 
 
+@pytest.mark.skipif(not INPUT_FILE.exists(), reason="input.txt is not committed")
+def test_part2_input() -> None:
+    assert part2(parse(INPUT_FILE.read())) == 1880
+
+
 @pytest.mark.parametrize(
     "grid, dense, squares",
     [(ONE_ROTATED_SQUARE[1], False, 1), (FULL_7X7, True, 196)],
