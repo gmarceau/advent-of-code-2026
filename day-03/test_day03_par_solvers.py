@@ -1,5 +1,6 @@
 """Both part 2 solvers give the same count on worker processes as serially,
-and on forked workers neither sends the map with each partition.
+and on forked workers neither sends the map with each partition, and their
+partitions stay small.
 
 test_day03_parallel checks .par itself on plain lambdas; this checks the
 solvers' own call sites: part2_dense's closure over the row bitmasks and
@@ -113,19 +114,18 @@ def test_sparse_partitions_are_small_on_fork(partition_blobs: list[bytes]) -> No
     assert max(len(b) for b in partition_blobs) < 2_000
 
 
-def test_dense_partitions_do_not_depend_on_the_trees(
-    partition_blobs: list[bytes],
-) -> None:
-    # A dense task lists (vector, rows) pieces, about n^2 / 2 / tasks of
-    # them, so its blob grows with the map's size, but not with its trees:
-    # the row bitmasks stay in the parent. An almost empty map and a full one
-    # of the same size send blobs of the same sizes.
-    n = 40
+def test_dense_partitions_are_small_on_fork(partition_blobs: list[bytes]) -> None:
+    # A dense task is sent as its (lo, hi) pair of row operation numbers and
+    # expanded into pieces in the worker; the row bitmasks stay in the parent.
+    # So a partition's blob depends neither on the trees nor on the map's
+    # size: an almost empty small map and a full larger one send blobs of
+    # the same sizes, all small.
     sizes = []
-    for trees in [{(0, 0), (n - 1, n - 1)}, random_map(7, n, n, 1.0)]:
+    for n, trees in [(40, {(0, 0), (39, 39)}), (90, random_map(7, 90, 90, 1.0))]:
         partition_blobs.clear()
         with started_with("fork"):
             on_processes(3, part2_dense, trees)
         assert len(partition_blobs) > 1
         sizes.append(sorted(len(b) for b in partition_blobs))
-    assert sizes[0] == sizes[1]
+    assert max(sizes[1]) < 2_000
+    assert max(sizes[1]) - max(sizes[0]) < 50  # only the cut numbers grow

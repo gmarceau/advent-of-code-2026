@@ -3,8 +3,10 @@
 The unit of work is one row operation: an edge vector tried at one top row.
 They all cost about the same, so the work is cut into tasks of nearly equal
 cost in one pass: lay the row operations end to end and cut at every
-multiple of total / tasks. A cut can fall inside a vector's rows, so a task
-is a few pieces, each a vector and a range of its top rows.
+multiple of total / tasks. A task is sent to its worker as its two cuts, a
+(lo, hi) pair of row operation numbers, and the worker turns it into pieces:
+a cut can fall inside a vector's rows, so a task is a few pieces, each a
+vector and a range of its top rows.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ if TYPE_CHECKING:
 type Vector = tuple[int, int]
 type Piece = tuple[Vector, range]  # an edge vector, and the top rows to try it at
 type Task = list[Piece]
+type Cut = tuple[int, int]  # row operations lo .. hi - 1, a task before expansion
 
 TASKS_PER_WORKER = 3
 """Tasks per worker process: a worker that finishes early picks up another
@@ -41,33 +44,53 @@ def part2_dense(trees: Trees) -> int:
     columns = columns_by_row(trees)
     height, width = extent(columns)
     masks = row_bitmasks(columns, height)
+    vectors, starts = number_line(height, width)
     tasks_wanted = max(1, default_processes()) * TASKS_PER_WORKER
+    # Only the (lo, hi) pairs are sent per partition; masks, vectors and
+    # starts travel with the closure, which .par ships once per process.
     return (
-        plan_tasks(height, width, tasks_wanted)
-        .par.map(lambda task: squares_in_task(masks, task))
+        plan_cuts(starts[-1], tasks_wanted)
+        .par.map(
+            lambda cut: squares_in_task(masks, pieces_between(vectors, starts, *cut))
+        )
         .sum()
     )
 
 
-def plan_tasks(height: int, width: int, tasks_wanted: int) -> Tasks[Task]:
-    """Every row operation, cut into `tasks_wanted` tasks of nearly equal cost.
+def plan_tasks(height: int, width: int, tasks_wanted: int) -> list[Task]:
+    """Every row operation, cut into `tasks_wanted` tasks of nearly equal cost,
+    each expanded into its pieces: plan_cuts and pieces_between together, as
+    part2_dense's workers see them."""
+    vectors, starts = number_line(height, width)
+    return [
+        pieces_between(vectors, starts, lo, hi)
+        for lo, hi in plan_cuts(starts[-1], tasks_wanted)
+    ]
 
-    The row operations, in order, are each vector of edge_vectors at each of
-    its top rows 0 .. height - (dr + dc) - 1. Cuts fall at the multiples of
-    total / tasks_wanted, not at target past the previous cut, so rounding to
-    whole rows never adds up: no task is more than one row operation off.
-    With fewer row operations than `tasks_wanted`, there is one task per row
-    operation, so fewer tasks than wanted.
-    """
+
+def number_line(height: int, width: int) -> tuple[list[Vector], list[int]]:
+    """The row operations laid end to end: each vector of edge_vectors at each
+    of its top rows 0 .. height - (dr + dc) - 1, in order. Vector i holds the
+    numbers starts[i] .. starts[i + 1] - 1; starts[-1] is the total."""
     vectors = list(edge_vectors(height, width))
     starts = [0, *accumulate(height - dr - dc for dr, dc in vectors)]
-    total = starts[-1]
+    return vectors, starts
+
+
+def plan_cuts(total: int, tasks_wanted: int) -> Tasks[Cut]:
+    """Row operations 0 .. total - 1 cut into `tasks_wanted` tasks of nearly
+    equal cost, each as its (lo, hi) pair.
+
+    Cuts fall at the multiples of total / tasks_wanted, not at target past
+    the previous cut, so rounding to whole rows never adds up: no task is
+    more than one row operation off. With fewer row operations than
+    `tasks_wanted`, there is one task per row operation, so fewer tasks than
+    wanted.
+    """
     n = min(tasks_wanted, total)
     # With n <= total the integer cuts are strictly increasing: no empty task.
     cuts = [k * total // n for k in range(n + 1)] if n else []
-    return Tasks(
-        pieces_between(vectors, starts, lo, hi) for lo, hi in pairwise(cuts)
-    )
+    return Tasks(pairwise(cuts))
 
 
 def pieces_between(
