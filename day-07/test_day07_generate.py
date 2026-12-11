@@ -1,5 +1,6 @@
-"""Tests for the seeded generator: its puzzles hold, every solver finds their
-answer, and each trap really appears. Small sizes, so lstsq runs too."""
+"""Tests for the seeded generator: its instructions hold at the true points,
+every solver finds the answer, and each trap appears. Small sizes, so lstsq
+runs too."""
 
 import sys
 from collections import Counter

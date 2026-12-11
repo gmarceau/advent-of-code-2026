@@ -25,8 +25,8 @@ def chain(prefix: str, length: int, start: str) -> list[str]:
 
 
 def closure_bound(data: Instructions, target: str) -> int:
-    """bound_C: the names in the target's backward closure, plus 1 + its
-    number of dependencies for each instruction defining one of them."""
+    """bound_C: the number of names in the target's backward closure, plus, for
+    each instruction that defines one of them, 1 + its number of dependencies."""
     definitions = definitions_of(data)
     # The target and every name it depends on, directly or not.
     closure = {target} | reachable(definitions, target)
@@ -69,10 +69,11 @@ def test_hybrid_when_backward_is_bad() -> None:
 
 def test_hybrid_meets_in_the_middle() -> None:
     # Five unrelated chains grow beside X's, so every generation checks six
-    # instructions and the backward search gets six goals a turn. It descends
-    # X40's chain, X39, X38, ..., while the forward search climbs A, X1, ...,
-    # and stops at the first name the forward search seeded: it never extends
-    # the bottom of X's chain.
+    # instructions, and the backward search gets six goals a turn. The
+    # backward search goes down from X40 (X39, X38, ...) while the forward
+    # search climbs up (A, X1, ...). The backward search stops at the first
+    # name the forward search hands it, so it never extends the bottom of X's
+    # chain.
     unrelated = [line for i in range(5) for line in [f"S{i} is at 0,0", *chain(f"W{i}_", 40, f"S{i}")]]
     data = parse("\n".join(["A is at 0,0", *chain("X", 40, "A"), *unrelated]))
     met = next(turn for turn in hybrid(data, "X40") if "X40" in turn.search.known)
@@ -82,14 +83,14 @@ def test_hybrid_meets_in_the_middle() -> None:
 
 
 def test_hybrid_when_a_seed_closes_a_cycle() -> None:
-    # The big-O review's counterexample. X is between Y and W, then between XA
-    # and XB (the review had an `at`, which the backward search now tries
-    # first); Y is between Q and X. Q tops a short chain, W a long one, and
-    # T40 a chain of froms above X. 77 junk chains keep every forward
-    # generation 80 wide. The pure backward search meets X on its own path
-    # and digs all of W. The forward search locates X in its first
-    # generation, while the backward search is still inside Q: the seed must
-    # stop the backward search from digging W, and from climbing below X.
+    # The counterexample from the big-O review. X is between Y and W, or else
+    # between XA and XB. (The review used an `at`, but the backward search now
+    # tries `at`s first.) Y is between Q and X. Q tops a short chain, W a long
+    # one, and T40 is a chain of `from`s above X. 77 junk chains keep every
+    # forward generation 80 wide. The plain backward search meets X on its own
+    # path and digs all of W. The forward search locates X in its first
+    # generation, while the backward search is still inside Q. Handing X over
+    # must stop the backward search from digging W, and from going below X.
     lines = [
         "X is between Y and W",
         "X is between XA and XB",

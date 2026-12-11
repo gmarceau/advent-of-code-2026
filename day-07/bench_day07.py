@@ -5,7 +5,7 @@
 Two parts:
 
 1. Worst cases. A Hypothesis search over `puzzles()` (the generator in
-   test_day07_properties.py), with `hypothesis.target()` maximizing, in turn:
+   test_day07_properties.py), with `hypothesis.target()` pushing up, in turn:
      worklist / hybrid   where the hybrid beats the forward search most
      backward / hybrid   where the hybrid beats the backward search most
      hybrid / bound      the hybrid's cost over 2 * min(worklist, closure
@@ -15,11 +15,11 @@ Two parts:
 2. Wall times. Every solver on the real input, and on a few large puzzles
    drawn with `puzzles(traps, scale)`: one per trap alone, and one with all.
 
-The counts are the solvers' own units, which are not quite the same thing:
-`worklist` counts instruction checks, `backward` counts the chain goals it
-visits (Extend and Check), `hybrid` counts both. `lstsq` has no count. The
-counts leave out the Theta(N) indexes the solvers build before they start:
-`waiting_on` (worklist, hybrid) and the backward `Index` (backward, hybrid).
+Each solver counts in its own unit, so the counts are not directly comparable:
+`worklist` counts instruction checks, `backward` counts the goals it visits
+(Extend and Check), `hybrid` counts both. `lstsq` has no count. The counts
+leave out the indexes the solvers build before they start, which take Theta(N)
+time: `waiting_on` (worklist, hybrid) and the backward `Index` (backward, hybrid).
 The solver times include them; the `waiting ms` and `index ms` columns time
 each one alone. The times are the best of REPEATS runs, in milliseconds.
 """

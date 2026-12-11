@@ -1,11 +1,11 @@
 """Property tests for Day 7: every solver against puzzles built from a known answer.
 
-The strategy works backward from the answer. It gives every name its true point
-first, then writes only instructions those points satisfy: an `at` names the
-point itself, a `from` the difference to its origin, and a `between` only joins
-two parents whose coordinate sums are even, so the midpoint is whole. Undefined
-names get a point too, so the whole system stays consistent, which `lstsq`
-needs. Every puzzle therefore has one known answer, `points[target]`.
+The strategy starts from the answer. It gives every name its true point first,
+then writes only instructions those points satisfy. An `at` gives the point
+itself, and a `from` the difference from its origin. A `between` only joins two
+parents whose coordinate sums are even, so the midpoint is whole. Undefined
+names get a point too, so the equations never contradict each other, which
+`lstsq` needs. So every puzzle has one known answer, `points[target]`.
 
 On top of a plain region of names, the strategy mixes in traps, each hard for
 some solver:
@@ -17,14 +17,14 @@ some solver:
 - dead ends: a name's first definition is a 10- to 50-step chain down to an
   undefined name, while a later one is a plain `at`. The backward search digs
   the whole chain first.
-- cycles: a name's first definition goes round a ring of names, back to itself
-  or into a ring that never reaches out.
+- cycles: a name's first definition goes round a ring of names, either back to
+  the name or round a ring that leads nowhere else.
 - undefined names: a name's first definition is `from` or `between` an
   undefined name.
 - cycle and sibling: a name's first definition is between Y and W, where Y is
   between Q and the name itself. Q tops a short chain, W a 10- to 50-step one,
-  both from an `at`. A seed for the name, arriving while the backward search
-  is inside Q, must not send it down W.
+  both from an `at`. If the forward search hands the name over while the
+  backward search is inside Q, the backward search must not go down W.
 
 `puzzles(traps)` forces the given traps on and the others off; `puzzles()` draws
 which ones to use. Each trap has a test that checks, from the instructions

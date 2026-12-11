@@ -32,8 +32,9 @@ def timed(solver: Callable[[Instructions], tuple[str, int]], data: Instructions)
 def part2(data: Instructions) -> str:
     """Where the X is.
 
-    No search reaches it: X hangs off a name that is never defined, and only a
-    between read backwards pins it down. The linear system does that for free.
+    No search finds it. X depends on a name that is never defined, and only a
+    `between` used in reverse fixes its place. The linear system handles that
+    with no extra code.
     """
     return part1_lstsq(data, target="X")
 

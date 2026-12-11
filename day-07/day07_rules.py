@@ -1,4 +1,4 @@
-"""Day 7: the instructions, parsed, and the rules that locate a name. Shared by the searches."""
+"""Day 7: parse the instructions, and work out where a rule puts its name. Every search uses this."""
 
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ Known = Map[str, Point]  # the names located so far, and where they are
 
 
 def parse_point(text: str) -> Point:
-    """`123,456` or `-2,+8`: int() takes the signs as they are."""
+    """`123,456` or `-2,+8`. int() reads the + and - signs itself."""
     x, y = text.split(",")
     return Point(int(x), int(y))
 
@@ -85,7 +85,7 @@ def parse(text: str | bytes) -> Instructions:
 
 
 def dependencies(rule: Rule) -> tuple[str, ...]:
-    """The names a rule needs located before it can locate its own."""
+    """The names that must be located before the rule can locate its own name."""
     match rule:
         case At():
             return ()
@@ -96,7 +96,7 @@ def dependencies(rule: Rule) -> tuple[str, ...]:
 
 
 def locate(rule: Rule, known: Known) -> Point | None:
-    """Where the rule puts its name, or None while an input is still unknown."""
+    """Where the rule puts its name, or None if a name it needs is not located yet."""
     match rule:
         case At(point=point):
             return point

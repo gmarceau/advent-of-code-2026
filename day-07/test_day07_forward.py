@@ -49,12 +49,12 @@ def test_generations() -> None:
         {"A": Point(10606, 13707), "E": Point(10379, 13888), "F": Point(9960, 13817)}
     )
     assert first.cost == 3
-    # It lines up what waits on A, E or F: B, D and SHOVEL.
+    # It queues what waits on A, E or F: B, D and SHOVEL.
     assert set(first.pending) == {EXAMPLE[1], EXAMPLE[7], EXAMPLE[5]}
     # Checking those three locates only B: D still lacks B, and SHOVEL lacks C.
     assert dict(second.fresh) == {"B": Point(10623, 13546)}
     assert second.cost == 3 + 3
-    # D, then C, then SHOVEL; G never fires, and the stream ends.
+    # D, then C, then SHOVEL; G is never located, and the stream ends.
     assert [list(generation.fresh) for generation in rest] == [["D"], ["C"], ["SHOVEL"]]
 
 

@@ -1,13 +1,13 @@
-"""Day 7: large puzzles from a known answer, built by a seeded random generator.
+"""Day 7: large puzzles with a known answer, from a seeded random generator.
 
-The Hypothesis strategy in test_day07_properties.py searches and shrinks, which
-makes it slow past a few thousand instructions. This generator builds the same
-kind of puzzle directly, with 10k to 100k instructions, for the size sweep
-(sweep_day07.py). As there, every name gets its true point first, then only
-instructions those points satisfy are written, so `points[target]` is the
+The Hypothesis strategy in test_day07_properties.py searches and shrinks, so it
+gets slow past a few thousand instructions. This generator builds the same kind
+of puzzle directly, with 10k to 100k instructions, for the size sweep
+(sweep_day07.py). As there, every name gets its true point first, and only
+instructions those points satisfy are written. So `points[target]` is the
 answer. The same seed always gives the same puzzle.
 
-The traps are the five of the property tests, scaled with the size:
+It has the five traps of the property tests, scaled with the size:
 
 - long chain: the target sits a whole share of names away from its region.
 - unrelated regions: names that never lead to the target.
@@ -17,29 +17,31 @@ The traps are the five of the property tests, scaled with the size:
 - undefined names: names whose first definition is `from` or `between` an
   undefined name.
 
-and three shapes a big-O review (bead advent-of-code-2026-dix) found:
+It also has three shapes found by a big-O review (bead advent-of-code-2026-dix):
 
 - shared dead ends: half a share of decoys, on names that lead to the target,
-  go into one long dead chain, and one more into a tower of names each defined twice from the one below, over an
-  undefined name. The backward search does not remember failures, so it digs
-  the chain once per name (quadratic) and the tower once per path through it
-  (exponential in its height; the height is the log of the share).
-- cycle and sibling: the chain to the target starts at X, whose first
-  definition is between Y and W, where Y is between Q and X. The pure backward
+  go into one long dead chain. One more goes into a tower: names each defined
+  twice from the one below, down to an undefined name. A backward search that
+  does not remember failures digs the chain once per name (quadratic) and the
+  tower once per path through it (exponential in its height; the height is
+  the log of the share).
+- cycle and sibling: the chain to the target starts at X. X's first
+  definition is between Y and W, and Y is between Q and X. The plain backward
   search meets X on its own path, digs W's long chain, and only then falls
-  back to X's second definition, between two `at`s. The hybrid, seeded with X
-  while it is still inside Q, places Y and must not dig W too. Parallel junk
-  chains keep the forward generations wide. The trap is sized to bite when it
-  runs alone: with many other `at`s, the seed arrives too late.
-- hub: thousands of names `from` one name, which makes the forward search's
-  index (waiting_on) quadratic.
+  back to X's second definition, between two `at`s. The hybrid is handed X
+  while its backward search is still inside Q. It then places Y and must not
+  dig W too. Junk chains alongside keep the forward generations wide. The
+  trap is sized to work when it runs alone: with many other `at`s, X arrives
+  too late.
+- hub: thousands of names `from` one name, which would make a careless
+  forward-search index (waiting_on) quadratic.
 
 Each trap gets an equal share of `size`, and the target's own region one more,
-so a puzzle has roughly `size` instructions.
+so a puzzle has about `size` instructions.
 
-The builders keep their names and points in local lists and dicts, and freeze
-them into a Region at the end: drawing a parent is O(1), and a 100k-name region
-grows in linear time.
+The builders keep names and points in plain lists and dicts, and turn them
+into a Region at the end. That way drawing a parent is O(1), and a 100k-name
+region grows in linear time.
 """
 
 from __future__ import annotations
@@ -134,8 +136,8 @@ def grown(
 ) -> Region:
     """`size` new names, each placed by one rule on the names before it.
 
-    With `start`, a chain: each name builds first on the one before, `start`
-    first. The region's points include the parents'.
+    With `start`, they form a chain: each name builds first on the one before
+    it, starting from `start`. The region's points include the parents'.
     """
     points = dict(parents)
     names = list(parents)
@@ -170,7 +172,7 @@ def drawn_rule(
     if kind == "from":
         step = offset(rng)
         return From(step, first), points[first] + step
-    # A partner of the same parity, so the midpoint is whole; `first` itself always is one.
+    # A partner of the same parity, so the midpoint is whole. `first` itself always qualifies.
     second = rng.choice(by_parity[parity(points[first])])
     midpoint = (points[first] + points[second]) // 2
     # In a chain, the previous name stays first, so following first
@@ -239,8 +241,8 @@ def undefined(rng: Random, prefix: str, name: str, located: Points, names: list[
 
 
 def shared_dead_ends(rng: Random, prefix: str, victims: list[str], located: Points, depth: int, height: int) -> Region:
-    """Every victim's first definition leads into one dead chain of `depth`; the
-    first victim's leads into a tower of `height` names each defined twice."""
+    """Each victim's first definition leads into one dead chain, `depth` long.
+    The first victim's leads instead into a tower of `height` names, each defined twice."""
     chain = dead_chain(rng, f"{prefix}c", depth)
     tower = [f"{prefix}t{i}" for i in range(height + 1)]  # the last one is undefined
     points = merge(chain.points, located, Map((name, coordinate(rng)) for name in tower))
@@ -255,8 +257,8 @@ def shared_dead_ends(rng: Random, prefix: str, victims: list[str], located: Poin
 def cycle_and_sibling(rng: Random, prefix: str, x: str, x_point: Point, width: int, length: int, far: int) -> Region:
     """`x`'s first definition: between Y and W, where Y is between Q and `x`.
 
-    Q is the top of a chain as long as `width`; W of one `far` long. `width`
-    junk chains of `length` keep the forward generations wide.
+    Q tops a chain `width` long, and W one `far` long. `width` junk chains,
+    each `length` long, keep the forward generations wide.
     """
     q_chain = rooted_chain(rng, f"{prefix}q", width)
     w_chain = rooted_chain(rng, f"{prefix}w", far)
@@ -344,9 +346,9 @@ def generated(size: int, traps: frozenset[str], seed: int = 0) -> Puzzle:
     # The target's region: names grown from a few `at`s, then a chain to the target.
     if "cycle and sibling" in traps:
         # Few `at`s, so the hybrid's first backward turn ends inside Q. The
-        # chain starts at X, between two `at`s, and holds only `from`s, so the
-        # backward search goes straight down to X. Not an `at`: the backward
-        # search tries those first, and would never meet the cycle.
+        # chain starts at X and holds only `from`s, so the backward search
+        # goes straight down to X. X is between two `at`s, not an `at` itself:
+        # the backward search tries `at`s first and would never meet the cycle.
         base = joined(grown(rng, "R", width), halfway(rng, "X"))
     else:
         base = grown(rng, "R", share)

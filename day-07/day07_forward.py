@@ -1,4 +1,9 @@
-"""Day 7 part 1, the forward search: a worklist, generation by generation, from the `at`s."""
+"""Day 7 part 1, the forward search.
+
+It starts from the `at`s and locates names round by round. Each round is a
+generation. It is a worklist search: a round checks only the instructions that
+wait on a name the round before located.
+"""
 
 from __future__ import annotations
 
@@ -19,7 +24,7 @@ from day07_rules import Instruction, Instructions, Known, dependencies, locate  
 
 
 def newly_located(data: Instructions, known: Known) -> Iterator[tuple[str, Point]]:
-    """The names this round can newly locate, with where they are."""
+    """The names not located yet that these instructions can locate now, with their points."""
     # Try every instruction for a name not located yet.
     candidates = (
         (instruction.name, locate(instruction.rule, known))
@@ -49,33 +54,33 @@ def waiting_on(data: Instructions) -> Waiting:
     # One wait for each instruction and each name it depends on. A name
     # counts once, so `X is between Y and Y` is not checked twice.
     waits = (Wait(dep, instruction) for instruction in data for dep in _.uniq(dependencies(instruction.rule)))
-    # Gather the waits on each name in lists, in the input's order: appending
-    # to a list is O(1), so a hub with many dependents stays linear.
+    # Group the waits by name, in input order. Appending to a list is O(1), so
+    # even a name with thousands of dependents (a hub) takes linear time.
     groups = group_by(waits, lambda wait: wait.name)
-    # Freeze each group, once, to the tuple of its instructions.
+    # Turn each group into a tuple of its instructions, once.
     return map_values(groups, lambda group: tuple(wait.instruction for wait in group))
 
 
 @dataclass(frozen=True)
 class Generation:
-    """One forward layer of the worklist search."""
+    """One generation of the forward search."""
 
     known: Known  # every name located so far
     fresh: Known  # the names this generation located
     cost: int  # the instruction checks so far, this generation's included
-    pending: Instructions  # what the next generation will check: its cost
+    pending: Instructions  # what the next generation will check; their count is its cost
 
 
 def generation_zero(data: Instructions) -> Generation:
-    """Before the forward search: nothing located, and the `at`s, which need nothing, pending."""
+    """The state before the first generation: nothing located, and the `at`s (which need no other name) pending."""
     ats = tuple(instruction for instruction in data if not dependencies(instruction.rule))
     return Generation(known=Map(), fresh=Map(), cost=0, pending=ats)
 
 
 def next_generation(generation: Generation, waiting: Waiting) -> Generation:
-    """Check the pending instructions, and line up the ones waiting on what they locate."""
-    # Locate what the pending instructions can. Merging only the fresh names
-    # costs as much as locating them, so the total stays linear.
+    """Check the pending instructions, then queue the ones that wait on the names just located."""
+    # Locate what the pending instructions can. Only the new names are merged,
+    # so merging costs no more than locating, and the total stays linear.
     fresh = Map(newly_located(generation.pending, generation.known))
     known = merge(generation.known, fresh)
     cost = generation.cost + len(generation.pending)
@@ -85,13 +90,13 @@ def next_generation(generation: Generation, waiting: Waiting) -> Generation:
 
 
 def generations(data: Instructions) -> Iterator[Generation]:
-    """The worklist forward search, one generation at a time.
+    """The forward search, one generation at a time.
 
-    A generation checks only the instructions waiting on a name the previous
-    generation located, so each instruction is checked at most once per
-    dependency and the total work is linear. A name whose inputs are never
-    defined, or depend on itself, simply never fires. The stream ends once a
-    generation locates nothing new, since then nothing waits to be checked.
+    A generation checks only the instructions that wait on a name the one
+    before located. So each instruction is checked at most once per name it
+    depends on, and the total work is linear. A name whose inputs are never
+    defined, or that depends on itself, is never located. The stream ends when
+    a generation locates nothing new, since then nothing is left to check.
     """
     waiting = waiting_on(data)
     generation = generation_zero(data)

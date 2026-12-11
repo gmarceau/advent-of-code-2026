@@ -64,7 +64,7 @@ B is +1,+0 from S
 C is +1,+0 from S
 B is at 0,0""")
     index = index_of(data)
-    # P has one dependent and no Between definition: a chain's interior.
+    # P has one dependent and no `between`: it sits inside a chain.
     assert not ends_chain(index, "P")
     # S has two dependents, B and C.
     assert ends_chain(index, "S")
@@ -73,7 +73,7 @@ B is at 0,0""")
 
 
 def test_grown_chain_of_froms() -> None:
-    # T is three froms above A: each link sums the offsets, and hangs from the one above.
+    # T is three `from`s above A: each link adds up the offsets and points up to the link above.
     data = parse("""T is +1,+0 from X
 X is +0,+10 from Y
 Y is +100,+0 from A
@@ -94,7 +94,7 @@ A is at 5,5""")
 
 
 def test_grown_two_definitions_share_up() -> None:
-    # X has two definitions: both chains below it hang from X's one link.
+    # X has two definitions: both chains below it point up to X's link.
     data = parse("""T is +1,+0 from X
 X is +1,+0 from Y
 X is +2,+0 from Z""")
@@ -118,7 +118,7 @@ T is between J and K""")
     x = Link("X", Point(1, 0), "T", top)
     # At: the head is the chain's offset from the fixed point.
     assert grown(index, x, At(Point(10, 10))) == Placed("T", Point(11, 10))
-    # From an interior name: the chain goes on.
+    # From a name that is not a junction: the chain goes on.
     assert grown(index, x, From(Point(2, 0), "P")) == Continued(Link("P", Point(3, 0), "T", x))
     # From a junction (J has two dependents): a shortcut from it to the head.
     assert grown(index, x, From(Point(1, 0), "J")) == Shortcut(Instruction("T", From(Point(2, 0), "J")))
@@ -131,7 +131,7 @@ def test_backward() -> None:
     # The target heads the first chain.
     top = Link("SHOVEL", ZERO, "SHOVEL", None)
     assert first.goals == (Extend(top, (Between("F", "C"),)), None)
-    # SHOVEL is between F and C: both head chains of their own, F on top.
+    # SHOVEL is between F and C: both start chains of their own, F on top.
     f, c, *_below = from_top(second.goals)
     assert f == Extend(Link("F", ZERO, "F", top), (At(Point(9960, 13817)),))
     assert c == Extend(Link("C", ZERO, "C", top), (From(Point(-91, 60), "D"),))
@@ -202,8 +202,8 @@ T is between T and T""")
 
 def test_a_located_head_drops_its_other_definitions() -> None:
     # The `at` is tried first, though it comes second: X is located in one
-    # Extend visit, the one left with its `between` is dropped in one more,
-    # and Y and W are never opened.
+    # Extend visit. The leftover Extend, with the `between`, is dropped in one
+    # more. Y and W are never opened.
     data = parse("""X is between Y and W
 X is at 0,0
 Y is at 1,1
@@ -215,8 +215,9 @@ W is at 3,3""")
 
 
 def test_a_located_name_is_never_checked_again() -> None:
-    # T waits on J1 (through M, back on T), then is located from J2. Prompt
-    # removal unregisters T from J1, so J1, located later, checks nothing.
+    # T waits on J1 (J1 needs M, which needs T), then is located from J2.
+    # T's waits are removed as soon as it is located, so when J1 is located
+    # later, it checks nothing.
     data = parse("""T is +0,+0 from J1
 T is +2,+0 from J2
 J1 is between M and M
@@ -234,7 +235,7 @@ J2 is at 5,5""")
 
 
 def test_between_opens_two_chains_first_input_on_top() -> None:
-    # After the head's `between` is tried, each input heads a fresh chain, the
+    # After the head's `between` is tried, each input starts a new chain, the
     # first on top, both below the head's own link.
     data = parse("""T is between P and Q
 P is at 0,0
@@ -253,7 +254,8 @@ def test_part1_backward_input() -> None:
     answer, cost = part1_backward_cost(data)
     assert answer == part1(data) == "18916,12073"
     # Goals visited: one Extend per definition tried, one Check per input
-    # located under a waiting shortcut or fork, and the stale ones dropped.
+    # located for a waiting shortcut or fork, and the goals dropped because
+    # nothing was left to do.
     assert cost == 305
 
 
@@ -280,7 +282,7 @@ def tower(n: int) -> list[str]:
 
 
 def test_nested_two_definition_names_are_linear() -> None:
-    # Every path through the tower dead-ends at X16: the old DFS tried all 2^16.
+    # Every path through the tower dead-ends at X16: the old depth-first search tried all 2^16.
     # X0's way out comes last.
     data = parse("\n".join([*tower(16), "X0 is +1,+1 from A", "A is at 5,5"]))
     answer, cost = part1_backward_cost(data, "X0")
@@ -304,7 +306,7 @@ def test_single_chain_costs_one_visit_per_name() -> None:
 
 
 def test_cycle_and_sibling_is_cheap() -> None:
-    # X is between Y and W, or at 0,0; Y is between Q and X; W sits atop a
+    # X is between Y and W, or at 0,0; Y is between Q and X; W tops a
     # long chain. X's `at` is tried first, so W's chain is never dug.
     m = 3200
     data = parse(

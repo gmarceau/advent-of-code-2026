@@ -1,19 +1,19 @@
-"""Sweep the Day 7 solvers over puzzle sizes, to check their big-O empirically.
+"""Run the Day 7 solvers over growing puzzle sizes, to measure how their cost grows.
 
     uv run python day-07/sweep_day07.py [--sizes 1000,3000,10000,30000,100000] [--budget 10] [--seed 0]
 
 For each trap of generate_day07.py alone, then all of them together, it builds
-a puzzle at each size and runs every solver on it, printing the operation
-counts (worklist: instruction checks, backward: chain goals visited, Extend and
-Check, hybrid: both) and the wall times in milliseconds. Under each trap, a
-`slope` row gives the growth exponent from the smallest to the largest size a
-solver ran at: the slope of log(cost) against log(instructions), so 1 is
-linear and 2 quadratic.
+a puzzle at each size and runs every solver on it. It prints the operation
+counts (worklist: instruction checks; backward: goals visited, Extend and
+Check; hybrid: both) and the wall times in milliseconds. Under each trap, a
+`slope` row gives the growth exponent between the smallest and largest size a
+solver ran at: the slope of log(cost) against log(instructions). 1 is linear,
+2 quadratic.
 
-Some traps make a solver blow up, so a solver is skipped (`-`) at a size where
-its time, extrapolated from the two sizes before at the growth seen between
-them, would pass `--budget` seconds. lstsq solves a dense system, cubic in the
-size, so it only runs up to LSTSQ_MAX instructions.
+Some traps make a solver blow up. So a solver is skipped (`-`) at a size where
+its predicted time would pass `--budget` seconds. The prediction carries on the
+growth seen between the two sizes before. lstsq solves a dense system, cubic in
+the size, so it only runs up to LSTSQ_MAX instructions.
 """
 
 import gc
@@ -87,7 +87,7 @@ def growth(runs: list[Run], value: Callable[[Run], float]) -> float | None:
 
 
 def predicted_ms(runs: list[Run], size: int) -> float:
-    """The time at `size`, extrapolated from the last two runs; at least linearly."""
+    """The predicted time at `size`, from the growth between the last two runs, taken as at least linear."""
     if not runs:
         return 0.0
     exponent = max(1.0, growth(runs[-2:], lambda run: run.ms) or 1.0)
@@ -131,8 +131,8 @@ class SweepApp(cli.Application):
             sweep = Sweep()
             for size in sizes:
                 puzzle = generated(size, traps, self.seed_value)
-                # Park the puzzle out of the collector's sight, so the times
-                # measure the solvers' own garbage, not rescans of the input.
+                # Hide the puzzle from the garbage collector, so the times count
+                # the solvers' own garbage, not rescans of the input.
                 gc.collect()
                 gc.freeze()
                 done: dict[str, Run | None] = {}

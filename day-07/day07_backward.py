@@ -1,4 +1,4 @@
-"""Day 7 part 1, the backward search: causality chains grown down from the target, never undone."""
+"""Day 7 part 1, the backward search: start at the target and work down through the names it needs. No step is ever undone."""
 
 from __future__ import annotations
 
@@ -36,10 +36,11 @@ def definitions_of(data: Instructions) -> Definitions:
 
 @dataclass(frozen=True)
 class Link:
-    """One cell of a causality chain: once `name` is located, `head` is `offset` from it.
+    """One link of a chain: once `name` is located, the head is `offset` away from it.
 
-    `up` is the link above, toward the head: the chains that fork below a name
-    share it, and the head's own link has none.
+    `up` is the next link toward the head, or None for the head's own link.
+    When a name has several definitions, the chains below it all share its
+    link as `up`.
     """
 
     name: str
@@ -50,33 +51,34 @@ class Link:
 
 @dataclass(frozen=True)
 class Index:
-    """What the backward search looks up per name, built once from the input."""
+    """What the backward search looks up for each name, built once from the input."""
 
     definitions: Definitions  # each name, and every rule that defines it
     dependents: Map[str, int]  # each name, and how many instructions depend on it
 
 
-RANK = {At: 0, From: 1, Between: 2}  # the order the search tries a name's definitions in
+RANK = {At: 0, From: 1, Between: 2}  # the order in which the search tries a name's definitions
 
 
 def index_of(data: Instructions) -> Index:
     """The definitions and the dependents of every name in `data`.
 
     Each name's definitions come `at`s first, then `from`s, then `between`s,
-    each kind in the input's order: an `at` locates its name in one visit.
+    each kind in input order. An `at` locates its name in one visit, so it
+    goes first.
     """
     definitions = map_values(definitions_of(data), lambda rules: tuple(sorted(rules, key=lambda rule: RANK[type(rule)])))
-    # An instruction counts once per distinct dependency: `between X and X` is one dependent of X.
+    # An instruction counts once per name it depends on: `between X and X` adds one to X, not two.
     distinct_dependencies = (dep for instruction in data for dep in _.uniq(dependencies(instruction.rule)))
     return Index(definitions, count_by(distinct_dependencies))
 
 
 def ends_chain(index: Index, name: str) -> bool:
-    """Whether a chain stops at `name`, which then heads chains of its own (a junction).
+    """Whether a chain stops at `name`. If so, `name` is a junction and starts chains of its own.
 
-    It does when more than one instruction depends on it, or when it can be
-    located between two names. Otherwise it is a chain's interior: reached only
-    through its one dependent, so never reached twice.
+    A name is a junction when more than one instruction depends on it, or when
+    one of its definitions is a `between`. Any other name sits inside a chain:
+    only one instruction leads to it, so the search reaches it at most once.
     """
     return index.dependents.get(name, 0) > 1 or any(
         isinstance(rule, Between) for rule in index.definitions.get(name, ())
@@ -85,7 +87,7 @@ def ends_chain(index: Index, name: str) -> bool:
 
 @dataclass(frozen=True)
 class Placed:
-    """The chain's head is located: at a fixed point plus the chain's offset."""
+    """The head is located: a fixed point plus the chain's offset."""
 
     name: str
     point: Point
@@ -93,14 +95,14 @@ class Placed:
 
 @dataclass(frozen=True)
 class Continued:
-    """The chain grows by one link, to an interior name."""
+    """The chain grows by one link, to a name that is not a junction."""
 
     link: Link
 
 
 @dataclass(frozen=True)
 class Shortcut:
-    """The chain reaches a junction: `instruction` locates the head straight from it."""
+    """The chain reaches a junction: `instruction` locates the head directly from it."""
 
     instruction: Instruction  # Instruction(head, From(the summed offset, the junction))
 
@@ -122,10 +124,10 @@ def grown(index: Index, link: Link, rule: Rule) -> Growth:
             # A fixed point: the head is the chain's offset away from it.
             return Placed(link.head, point + link.offset)
         case From(offset=offset, origin=origin) if ends_chain(index, origin):
-            # A junction: from it, the head is the two offsets away.
+            # A junction: the head is the two offsets, added, away from it.
             return Shortcut(Instruction(link.head, From(offset + link.offset, origin)))
         case From(offset=offset, origin=origin):
-            # An interior name: the chain goes on through it, offsets summed.
+            # Not a junction: the chain goes on through it, adding the offsets.
             return Continued(Link(origin, offset + link.offset, link.head, link))
         case Between():
             # A name with a Between definition is a junction, so it heads its own chain.
@@ -153,7 +155,7 @@ def from_top[T](stack: Stack[T]) -> Iterator[T]:
 
 @dataclass(frozen=True)
 class Extend:
-    """Goal: grow the chain below `link` by the definitions of `link.name` not tried yet."""
+    """Goal: try the definitions of `link.name` that are left, to grow the chain."""
 
     link: Link
     rules: tuple[Rule, ...]
@@ -161,40 +163,40 @@ class Extend:
 
 @dataclass(frozen=True)
 class Check:
-    """Goal: an input of `instruction`, a shortcut or a fork, was just located: see whether it fires."""
+    """Goal: a name that `instruction` (a shortcut or fork) needs was just located. See if it can locate its name now."""
 
     instruction: Instruction
 
 
 Goal = Extend | Check
 Goals = Stack[Goal]  # the open goals, the next one on top
-# Each input, each name waiting on it, and that name's shortcuts and forks waiting on it.
+# Each input; each name that waits on it; and that name's shortcuts and forks that wait on it.
 Waiting = Map[str, Map[str, Stack[Instruction]]]
 Watching = Map[str, Stack[str]]  # each name, and the inputs its shortcuts and forks wait on
 
 
 @dataclass(frozen=True)
 class Search:
-    """One step of the backward search."""
+    """The state of the backward search after one step."""
 
     goals: Goals  # what is left to do, the next goal on top
     known: Known  # the heads this search located, plus every seed
-    opened: Set  # the names a chain has reached: each is extended once
+    opened: Set  # the names a chain has reached; each is opened only once
     waiting: Waiting  # the shortcuts and forks, by the inputs they wait on
     watching: Watching  # the same, by the name they locate
     cost: int  # the goals visited so far
 
 
 def opened(search: Search, index: Index, link: Link) -> Search:
-    """`search` with the chain grown to `link`: its name's definitions are to be tried."""
+    """`search` with the chain grown to `link`, and a goal to try its name's definitions."""
     goal = Extend(link, index.definitions.get(link.name, ()))
     return replace(search, goals=(goal, search.goals), opened=merge(search.opened, Map({link.name: True})))
 
 
 def headed(search: Search, index: Index, name: str, up: Link | None) -> Search:
-    """`search` with `name` opened as the head of a chain of its own, below `up`.
+    """`search` with `name` opened as the head of a new chain, below `up`.
 
-    A name already opened or known needs no second chain.
+    A name already opened or located gets no second chain.
     """
     if name in search.opened or name in search.known:
         return search
@@ -202,42 +204,42 @@ def headed(search: Search, index: Index, name: str, up: Link | None) -> Search:
 
 
 def waited(search: Search, name: str, instruction: Instruction) -> Search:
-    """`search` with `instruction`, a shortcut or a fork, waiting on `name`, indexed both ways."""
+    """`search` with `instruction` (a shortcut or fork) waiting on `name`, recorded in both indexes."""
     waiting = update(search.waiting, [name, instruction.name], lambda stack: (instruction, stack), default=None)
     watching = update(search.watching, [instruction.name], lambda stack: (name, stack), default=None)
     return replace(search, waiting=waiting, watching=watching)
 
 
 def forgotten(search: Search, name: str) -> Search:
-    """`search` without the shortcuts and forks of `name`, which is located and needs none."""
-    # Unregister them from every input they wait on, then drop the reverse index.
+    """`search` without `name`'s shortcuts and forks: `name` is located, so it no longer needs them."""
+    # Remove them from each input they wait on, then drop `name` from `watching`.
     waiting = reduce(lambda waiting, dep: unset(waiting, [dep, name]), from_top(search.watching.get(name)), search.waiting)
     return replace(search, waiting=waiting, watching=unset(search.watching, [name]))
 
 
 def placed(search: Search, name: str, point: Point) -> Search:
-    """`search` with `name` known at `point`, and its own waits forgotten."""
+    """`search` with `name` located at `point`, and its own waits removed."""
     return forgotten(replace(search, known=set_(search.known, [name], point)), name)
 
 
 def checked(search: Search, name: str) -> Search:
-    """`search` with one Check per shortcut and fork waiting on `name`, which is located."""
-    # A Map's order follows the str hashes, which vary per run: sort by name, so every run is the same.
+    """`search` with a Check for each shortcut and fork that waits on `name`, now located."""
+    # A Map's order follows string hashes, which change from run to run. Sort by name so every run is the same.
     waiters = sorted(search.waiting.get(name, Map()).items())
     checks = tuple(Check(instruction) for _waiter, stack in waiters for instruction in from_top(stack))
     return replace(search, goals=pushed(checks, search.goals), waiting=unset(search.waiting, [name]))
 
 
 def located(search: Search, name: str, point: Point) -> Search:
-    """`search` with `name` located at `point`: its own waits are forgotten, and its waiters checked."""
+    """`search` with `name` located at `point`: its own waits removed, and a Check for each one waiting on it."""
     return checked(placed(search, name, point), name)
 
 
 def awaited(search: Search, index: Index, instruction: Instruction, up: Link) -> Search:
-    """`search` with `instruction`, a shortcut or a fork, fired now if it can be.
+    """`search` with `instruction` (a shortcut or fork) used now, if it can locate its name.
 
-    Otherwise it waits on each missing input, and each is opened as a head
-    below `up`, the first input on top: the search goes down it first.
+    If not, it waits on each missing input, and each input starts a new chain
+    below `up`. The first input goes on top, so the search explores it first.
     """
     point = locate(instruction.rule, search.known)
     if point is not None:
@@ -248,15 +250,15 @@ def awaited(search: Search, index: Index, instruction: Instruction, up: Link) ->
 
 
 def extended(search: Search, index: Index, link: Link, rule: Rule) -> Search:
-    """`search` after `rule`, one definition of `link.name`, grows the chain below `link`."""
+    """`search` after trying `rule`, one of `link.name`'s definitions, on the chain at `link`."""
     match grown(index, link, rule):
         case Placed(name=name, point=point):
             return located(search, name, point)
         case Continued(link=below) if below.name in search.known:
-            # A seed: the two searches meet here.
+            # Already located, by a seed for instance: the head follows from it.
             return located(search, below.head, search.known[below.name] + below.offset)
         case Continued(link=below) if below.name in search.opened:
-            # A ring of froms, back into the chain: nothing to wait for.
+            # Already opened, as when a ring of `from`s loops back: nothing more to do.
             return search
         case Continued(link=below):
             return opened(search, index, below)
@@ -271,23 +273,25 @@ def step(search: Search, index: Index) -> Search:
     popped = replace(search, goals=rest, cost=search.cost + 1)
     match goal:
         case Check(instruction=instruction) if instruction.name not in search.known:
-            # Fire it, unless another input is still missing.
+            # Locate its name, unless another input is still missing.
             point = locate(instruction.rule, search.known)
             return popped if point is None else located(popped, instruction.name, point)
         case Extend(link=link, rules=(rule, *later)) if link.head not in search.known:
-            # Try the next definition, and keep the later ones for a later visit.
+            # Try the next definition, and keep the rest for later.
             tried = popped if not later else replace(popped, goals=(Extend(link, tuple(later)), rest))
             return extended(tried, index, link, rule)
         case _:
-            # Stale: the name is located since, or no definition is left.
+            # Nothing to do: the name was located in the meantime, or no definition is left.
             return popped
 
 
 def seeded(search: Search, fresh: Known) -> Search:
-    """`search` with `fresh`, names located some other way: their waits forgotten, their waiters checked.
+    """`search` with `fresh`, names located some other way (seeds).
 
-    Every fresh name is placed before any is checked, so no Check is pushed
-    for a name seeded a moment later. In name order, so every run is the same.
+    Their own waits are removed, and a Check is pushed for each instruction
+    waiting on them. All the names are placed before any Check is pushed, so
+    no Check is pushed for a name about to be seeded. They go in name order so
+    every run is the same.
     """
     names = sorted(fresh.items())
     placed_all = reduce(lambda search, item: placed(search, *item), names, search)
@@ -295,12 +299,12 @@ def seeded(search: Search, fresh: Known) -> Search:
 
 
 def search_zero(index: Index, target: str, known: Known = Map()) -> Search:
-    """Before the backward search: the target opened as the head of a chain."""
+    """The state before the first step: the target opened as the head of a chain."""
     return headed(Search(None, known, Map(), Map(), Map(), 0), index, target, None)
 
 
 def steps(search: Search, index: Index) -> Iterator[Search]:
-    """The backward search from `search` on: it first, then one goal at a time."""
+    """The backward search from `search` onward: `search` itself, then the state after each goal."""
     yield search
     while search.goals is not None:
         search = step(search, index)
@@ -310,16 +314,20 @@ def steps(search: Search, index: Index) -> Iterator[Search]:
 def backward(data: Instructions, target: str, known: Known = Map()) -> Iterator[Search]:
     """The backward search from `target`, one goal at a time.
 
-    It grows causality chains down from the target: each link says where the
-    chain's head is once the link's name is located. A chain ends at an `at`,
-    which locates its head, or at a junction, a name several instructions
-    depend on or one defined between two names: the chain then leaves a
-    shortcut (or a fork) waiting on it, and the junction heads chains of its
-    own. Nothing is ever undone, and every name is opened once. A name in
-    `known` is not descended into, so a seed of names located some other way
-    stops the search early. The stream starts before the first goal, and ends
-    when no goal is left: the target is then in `known`, unless it cannot be
-    located.
+    It starts at the target and works down through the names each definition
+    needs. A run of `from`s makes a chain. The name at its top is the chain's
+    head, and each link records where the head is once that link's name is
+    located. A chain stops at an `at`, which locates the head, or at a
+    junction. A junction is a name that several instructions depend on, or
+    that has a `between` definition. There the chain leaves a shortcut (or, for
+    a `between`, a fork) that waits for the junction to be located, and the
+    junction starts chains of its own.
+
+    Nothing is ever undone, and each name is opened once. The search does not
+    go below a name already in `known`, so names located some other way
+    (seeds) end it early. The stream starts before the first goal and ends
+    when no goal is left. By then the target is in `known`, unless it cannot
+    be located.
     """
     index = index_of(data)
     return steps(search_zero(index, target, known), index)
@@ -328,10 +336,10 @@ def backward(data: Instructions, target: str, known: Known = Map()) -> Iterator[
 def part1_backward_cost(data: Instructions, target: str = "SHOVEL", known: Known = Map()) -> tuple[str, int]:
     """part1 by the backward search, with its cost in goals visited.
 
-    Each definition tried costs one Extend visit, and each shortcut or fork
-    checks once per input located: one Check visit.
+    Each definition tried costs one Extend visit. Each shortcut or fork costs
+    one Check visit per input located.
     """
-    # Follow the goals until the target is located, keeping no earlier state.
+    # Run goal by goal until the target is located, without keeping earlier states.
     last = next(search for search in backward(data, target, known) if target in search.known)
     return str(last.known[target]), last.cost
 

@@ -51,10 +51,11 @@ def coefficient_row(name: str, rule: Rule, column: Map[str, int]) -> NDArray[np.
 def part1_lstsq(data: Instructions, target: str = "SHOVEL") -> str:
     """part1 again, as one linear system solved by least squares.
 
-    The system is consistent and pins the target down, so every exact solution,
-    the one lstsq picks included, agrees on it.
+    The equations never contradict each other, and they fix the target's
+    point. So every exact solution, including the one lstsq picks, gives the
+    same point for the target.
     """
-    # Every name gets a variable, the ones only ever referenced included.
+    # Every name gets a variable, even the ones that are used but never defined.
     defined = {instruction.name for instruction in data}
     referenced = {dep for instruction in data for dep in dependencies(instruction.rule)}
     column = Map((name, i) for i, name in enumerate(sorted(defined | referenced)))
