@@ -93,14 +93,32 @@ class Plan:
     transposed: bool = False  # solve the map transposed, (r, c) -> (c, r)
 
 
-def serial_seconds(trees: Trees) -> dict[str, float]:
-    """The cost model's serial time for each algorithm on these trees."""
-    # part2_dense transposes the map to make it wider than tall
-    height, width = sorted(extent(columns_by_row(trees)))
-    dense_ns_per_op = DENSE_NS_PER_ROW_OP + DENSE_NS_PER_ROW_OP_PER_COLUMN * width
+type Candidate = tuple[str, bool]  # an algorithm, and whether to transpose first
+
+
+def dense_serial_seconds(height: int, width: int) -> float:
+    """The cost model's serial time for part2_dense on a height x width map.
+
+    Rows are tried one at a time, but a row's columns are all handled at once
+    as the bits of one int, so the same map is cheaper with fewer, longer rows.
+    """
+    ns_per_op = DENSE_NS_PER_ROW_OP + DENSE_NS_PER_ROW_OP_PER_COLUMN * width
+    return dense_row_ops(height, width) * ns_per_op / 1e9
+
+
+def serial_seconds(trees: Trees) -> dict[Candidate, float]:
+    """The cost model's serial time for each algorithm on these trees, as
+    given and, where it matters, transposed.
+
+    part2_sparse's work depends only on the number of trees: it pairs every
+    tree with every tree in its own and later rows, about T^2 / 2 pairs looked
+    at whichever way the map lies. So only part2_dense gets both orientations.
+    """
+    height, width = extent(columns_by_row(trees))
     return {
-        "sparse": SPARSE_NS_PER_PAIR * sparse_pairs(len(trees)) / 1e9,
-        "dense": dense_row_ops(height, width) * dense_ns_per_op / 1e9,
+        ("sparse", False): SPARSE_NS_PER_PAIR * sparse_pairs(len(trees)) / 1e9,
+        ("dense", False): dense_serial_seconds(height, width),
+        ("dense", True): dense_serial_seconds(width, height),
     }
 
 
@@ -122,19 +140,19 @@ def plan_part2(trees: Trees, max_processes: int | None = None) -> Plan:
     """The fastest way the cost model knows to run part 2 on these trees:
     either algorithm, serially or on 2 to `max_processes` workers (no more
     than the CPUs this process may use; default: day03_parallel's default
-    worker count).
-
-    Never transposes for now: upg.
+    worker count), on the map as given or transposed. On ties, the map as
+    given.
     """
     if max_processes is None:
         max_processes = default_processes()
     usable = min(max_processes, os.process_cpu_count() or 1)
+    serial = serial_seconds(trees)
     plans = [
-        Plan(algorithm, 1, serial)
-        for algorithm, serial in serial_seconds(trees).items()
+        Plan(algorithm, 1, seconds, transposed)
+        for (algorithm, transposed), seconds in serial.items()
     ] + [
-        Plan(algorithm, p, parallel_seconds(serial, p))
-        for algorithm, serial in serial_seconds(trees).items()
+        Plan(algorithm, p, parallel_seconds(seconds, p), transposed)
+        for (algorithm, transposed), seconds in serial.items()
         for p in range(2, usable + 1)
     ]
     return min(plans, key=lambda plan: plan.seconds)
@@ -144,7 +162,8 @@ def dense_is_faster(trees: Trees) -> bool:
     """Whether the cost model predicts that part2_dense beats part2_sparse on
     these trees, serially."""
     serial = serial_seconds(trees)
-    return serial["dense"] < serial["sparse"]
+    dense = min(serial["dense", False], serial["dense", True])
+    return dense < serial["sparse", False]
 
 
 SOLVERS = {"sparse": part2_sparse, "dense": part2_dense}
@@ -158,7 +177,8 @@ def transpose(trees: Trees) -> Trees:
 
 def part2(trees: Trees) -> int:
     """Count the squares at any rotation, the way plan_part2 predicts is
-    fastest with at most day03_parallel's default worker count.
+    fastest with at most day03_parallel's default worker count, transposing
+    the map first when the plan says so.
 
     The plan's worker count reaches the solver as the default worker count,
     for the duration of the call.

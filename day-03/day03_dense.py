@@ -9,7 +9,9 @@ is a few pieces, each a vector and a range of its top rows.
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Iterator
+from itertools import accumulate, pairwise, takewhile
 from typing import TYPE_CHECKING
 
 from day03_grid import columns_by_row, extent
@@ -32,9 +34,11 @@ def part2_dense(trees: Trees) -> int:
     """Try every edge vector, checking all positions at once with bitmasks.
 
     O(n^3) operations on n-bit ints for an n x n map, whatever the number of
-    trees. The tasks run on day03_parallel's default worker count.
+    trees. Fewer, longer rows are cheaper, but the map is solved as given:
+    day03.part2 transposes it first when the cost model says so. The tasks
+    run on day03_parallel's default worker count.
     """
-    columns = columns_by_row(wider_than_tall(trees))
+    columns = columns_by_row(trees)
     height, width = extent(columns)
     masks = row_bitmasks(columns, height)
     tasks_wanted = max(1, default_processes()) * TASKS_PER_WORKER
@@ -43,17 +47,6 @@ def part2_dense(trees: Trees) -> int:
         .par.map(lambda task: squares_in_task(masks, task))
         .sum()
     )
-
-
-def wider_than_tall(trees: Trees) -> Trees:
-    """The trees, transposed if their map is taller than it is wide, which
-    leaves the count of squares unchanged.
-
-    Rows are tried one at a time, but a row's columns are all handled at
-    once as the bits of one int, so fewer, longer rows are cheaper.
-    """
-    height, width = extent(columns_by_row(trees))
-    return trees if height <= width else {(c, r) for r, c in trees}
 
 
 def plan_tasks(height: int, width: int, tasks_wanted: int) -> Tasks[Task]:
@@ -65,15 +58,33 @@ def plan_tasks(height: int, width: int, tasks_wanted: int) -> Tasks[Task]:
     whole rows never adds up: no task is more than one row operation off.
     With fewer row operations than `tasks_wanted`, there is one task per row
     operation, so fewer tasks than wanted.
-
-    One task per vector for now, ignoring `tasks_wanted`, so unbalanced: nw7.
     """
-    # nw7 replaces this body with the non-mutating number-line planner
-    # described in its notes (bd show advent-of-code-2026-nw7).
+    vectors = list(edge_vectors(height, width))
+    starts = [0, *accumulate(height - dr - dc for dr, dc in vectors)]
+    total = starts[-1]
+    n = min(tasks_wanted, total)
+    # With n <= total the integer cuts are strictly increasing: no empty task.
+    cuts = [k * total // n for k in range(n + 1)] if n else []
     return Tasks(
-        [((dr, dc), range(height - dr - dc))]
-        for dr, dc in edge_vectors(height, width)
+        pieces_between(vectors, starts, lo, hi) for lo, hi in pairwise(cuts)
     )
+
+
+def pieces_between(
+    vectors: list[Vector], starts: list[int], lo: int, hi: int
+) -> Task:
+    """The row operations numbered lo .. hi - 1 on the number line where vector
+    i holds the numbers starts[i] .. starts[i + 1] - 1, as pieces."""
+    first = bisect_right(starts, lo) - 1
+    overlaps = (
+        (vectors[i], range(max(lo, starts[i]), min(hi, starts[i + 1])), starts[i])
+        for i in takewhile(lambda i: starts[i] < hi, range(first, len(vectors)))
+    )
+    return [
+        (vector, range(numbers.start - start, numbers.stop - start))
+        for vector, numbers, start in overlaps
+        if numbers
+    ]
 
 
 def squares_in_task(masks: list[int], task: Task) -> int:

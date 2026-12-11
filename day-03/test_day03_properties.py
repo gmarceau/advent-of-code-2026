@@ -7,7 +7,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from day03 import Trees, part1, part2
+from day03 import Trees, part1, part2, transpose
 from day03_dense import part2_dense
 from day03_sparse import part2_sparse
 
@@ -148,6 +148,11 @@ def test_dense_matches_sparse(m: tuple[int, Trees]) -> None:
 def test_part2_matches_sparse(m: tuple[int, Trees]) -> None:
     _, trees = m
     assert part2(trees) == part2_sparse(trees)
+
+
+@given(st.one_of(any_map.map(lambda m: m[1]), long_maps()))
+def test_transposing_keeps_the_part2_count(trees: Trees) -> None:
+    assert part2(trees) == part2(transpose(trees)) == part2_sparse(trees)
 
 
 @given(any_map)
