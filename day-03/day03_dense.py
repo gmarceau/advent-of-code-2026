@@ -34,9 +34,11 @@ def part2_dense(trees: Trees) -> int:
     """Try every edge vector, checking all positions at once with bitmasks.
 
     O(n^3) operations on n-bit ints for an n x n map, whatever the number of
-    trees. The tasks run on day03_parallel's default worker count.
+    trees. Fewer, longer rows are cheaper, but the map is solved as given:
+    day03.part2 transposes it first when the cost model says so. The tasks
+    run on day03_parallel's default worker count.
     """
-    columns = columns_by_row(wider_than_tall(trees))
+    columns = columns_by_row(trees)
     height, width = extent(columns)
     masks = row_bitmasks(columns, height)
     tasks_wanted = max(1, default_processes()) * TASKS_PER_WORKER
@@ -45,17 +47,6 @@ def part2_dense(trees: Trees) -> int:
         .par.map(lambda task: squares_in_task(masks, task))
         .sum()
     )
-
-
-def wider_than_tall(trees: Trees) -> Trees:
-    """The trees, transposed if their map is taller than it is wide, which
-    leaves the count of squares unchanged.
-
-    Rows are tried one at a time, but a row's columns are all handled at
-    once as the bits of one int, so fewer, longer rows are cheaper.
-    """
-    height, width = extent(columns_by_row(trees))
-    return trees if height <= width else {(c, r) for r, c in trees}
 
 
 def plan_tasks(height: int, width: int, tasks_wanted: int) -> Tasks[Task]:

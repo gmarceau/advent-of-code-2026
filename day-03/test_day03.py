@@ -4,7 +4,15 @@ import pytest
 from plumbum import local
 
 import day03
-from day03 import Trees, dense_is_faster, parse, part1, part2, plan_part2
+from day03 import (
+    Trees,
+    dense_is_faster,
+    dense_serial_seconds,
+    parse,
+    part1,
+    part2,
+    plan_part2,
+)
 from day03_dense import part2_dense
 from day03_sparse import part2_sparse
 
@@ -128,3 +136,38 @@ def test_plan_picks_the_serially_faster_algorithm_when_serial() -> None:
     big = {(r, c) for r in range(0, 1300, 3) for c in range(0, 1300, 11)}
     expected = "dense" if dense_is_faster(big) else "sparse"
     assert plan_part2(big, max_processes=1).algorithm == expected
+
+
+def full_map(height: int, width: int) -> Trees:
+    return {(r, c) for r in range(height) for c in range(width)}
+
+
+@pytest.mark.parametrize(
+    "height, width, transposed",
+    [(1000, 100, True), (100, 1000, False), (300, 300, False)],
+    ids=["tall", "wide", "square"],
+)
+def test_plan_solves_dense_in_the_wide_orientation(
+    height: int, width: int, transposed: bool
+) -> None:
+    # Cost model only: full maps are far too crowded for sparse, so the plan
+    # is dense, and part 2 is not run.
+    plan = plan_part2(full_map(height, width), max_processes=1)
+    assert (plan.algorithm, plan.transposed) == ("dense", transposed)
+
+
+def test_wide_dense_is_predicted_faster_than_tall() -> None:
+    assert dense_serial_seconds(100, 1000) < dense_serial_seconds(1000, 100)
+
+
+@pytest.mark.parametrize(
+    "height, width", [(1, 30), (30, 1), (5, 17), (17, 5)]
+)
+def test_full_wide_or_tall_map(height: int, width: int) -> None:
+    # On a full map, the squares of side s (any rotation) number
+    # s * (height - s) * (width - s) for s up to the short side.
+    expected = sum(
+        s * (height - s) * (width - s) for s in range(1, min(height, width))
+    )
+    trees = full_map(height, width)
+    assert part2(trees) == part2_dense(trees) == part2_sparse(trees) == expected
