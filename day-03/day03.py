@@ -76,21 +76,21 @@ def part1(trees: Trees) -> int:
 # Cost model. All of it is specific to the machine: rerun the benchmarks on the
 # one that runs part 2 and paste their fits here.
 #
-# Serial, fitted by bench_day03.py on random maps up to 38 s (8-core M1,
-# CPython 3.13); the dense constants then got 15% added for the more readable
-# version of part2_dense.
-SPARSE_NS_PER_PAIR = 478
-DENSE_NS_PER_ROW_OP = 344
-DENSE_NS_PER_ROW_OP_PER_COLUMN = 0.54  # wider rows make each int op slower
+# Serial, all three algorithms, fitted by one run of bench_day03.py (limit
+# 20 s, 3.5 min in all) on random maps on the 8-core M1, CPython 3.13, quiet
+# (load average about 2.6). Actual over predicted: 0.85 to 1.21. Sparse is
+# about 20% dearer per pair at 1% density than at 10%; this is the fit over
+# both.
+SPARSE_NS_PER_PAIR = 264
+DENSE_NS_PER_ROW_OP = 304
+DENSE_NS_PER_ROW_OP_PER_COLUMN = 0.175  # wider rows make each int op slower
 #
-# Complement, fitted by bench_day03.py --only complement on nearly full
-# random maps, n = 40 to 850, runs up to 20 s, on the same M1 while busy
-# (load average about 17), so expect 0.7x to 1.4x on single runs. With these,
-# complement beats dense below about 450 holes at n = 141 (97.8% full) and
-# 7,900 at n = 740 (98.6% full).
-COMPLEMENT_NS_PER_SQUARE_FOUND = 804
-COMPLEMENT_NS_PER_HOLE_ROW = 227
-COMPLEMENT_NS_PER_CELL = 1371  # listing the holes walks the whole map
+# Complement, on nearly full maps, n = 40 to 1000. With these, complement
+# beats dense below about 580 holes at n = 141 (97.1% full) and
+# 9,200 at n = 740 (98.3% full).
+COMPLEMENT_NS_PER_SQUARE_FOUND = 314
+COMPLEMENT_NS_PER_HOLE_ROW = 514
+COMPLEMENT_NS_PER_CELL = 618  # listing the holes walks the whole map
 #
 # Parallel, fitted by bench_day03_scaling.py --target 8 on the M1 (4
 # performance and 4 efficiency cores) with load average about 2 before each
