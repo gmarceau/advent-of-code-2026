@@ -88,7 +88,8 @@ def test_part2_on_worker_processes(
     trees = parse(grid)
     assert dense_is_faster(trees) == dense  # so that both algorithms run
     assert plan_part2(trees, max_processes=2).processes == 2
-    assert part2(trees, processes=2) == squares
+    monkeypatch.setattr("day03_parallel._default_processes", 2)
+    assert part2(trees) == squares
 
 
 def test_cli_with_worker_processes() -> None:

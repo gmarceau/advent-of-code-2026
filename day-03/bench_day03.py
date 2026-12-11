@@ -23,7 +23,6 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import partial
 
 from plumbum import LocalPath, cli, local
 from plumbum.cli.progress import Progress
@@ -35,6 +34,7 @@ from day03 import (
     Trees,
 )
 from day03_dense import dense_row_ops, part2_dense
+from day03_parallel import set_default_processes
 from day03_sparse import part2_sparse, sparse_pairs
 
 HERE = local.path(__file__).dirname
@@ -61,10 +61,8 @@ ALGORITHMS = ["sparse", "dense"]
 
 
 def solvers(processes: int) -> dict[str, Callable[[Trees], int]]:
-    return {
-        "sparse": partial(part2_sparse, processes=processes),
-        "dense": partial(part2_dense, processes=processes),
-    }
+    set_default_processes(processes)
+    return {"sparse": part2_sparse, "dense": part2_dense}
 
 
 @dataclass(frozen=True)

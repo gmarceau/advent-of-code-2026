@@ -34,14 +34,21 @@ from day03 import (
     Trees,
 )
 from day03_dense import dense_row_ops, part2_dense
+from day03_parallel import set_default_processes
 from day03_sparse import part2_sparse, sparse_pairs
 
 HERE = local.path(__file__).dirname
 
-SOLVERS: dict[str, Callable[[Trees, int], int]] = {
+SOLVERS: dict[str, Callable[[Trees], int]] = {
     "sparse": part2_sparse,
     "dense": part2_dense,
 }
+
+
+def on_workers(solve: Callable[[Trees], int], trees: Trees, processes: int) -> int:
+    """solve(trees) with `processes` as the default worker count."""
+    set_default_processes(processes)
+    return solve(trees)
 SPARSE_DENSITY = 0.01
 DENSE_DENSITY = 0.05
 
@@ -128,9 +135,9 @@ class ScalingDay03(cli.Application):
         took: dict[tuple[str, int], float] = {}
         for name, p in steps:
             solve = SOLVERS[name]
-            startup[name, p] = best_of(3, lambda: solve(tiny, p)) if p > 1 else 0.0
+            startup[name, p] = best_of(3, lambda: on_workers(solve, tiny, p)) if p > 1 else 0.0
             bar.increment()
-            took[name, p] = best_of(1, lambda: solve(maps[name], p))
+            took[name, p] = best_of(1, lambda: on_workers(solve, maps[name], p))
             bar.increment()
         bar.done()
 

@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING, NamedTuple
 
 from day03_grid import columns_by_row
-from day03_parallel import sum_over_tasks
+from day03_parallel import Tasks
 
 if TYPE_CHECKING:
     from day03 import Trees
@@ -22,21 +22,21 @@ class SparseData(NamedTuple):
     rows: list[int]  # the rows that hold trees, top to bottom
 
 
-def part2_sparse(trees: Trees, processes: int = 1) -> int:
+def part2_sparse(trees: Trees) -> int:
     """Try every pair of trees as the square's right-and-down edge.
 
-    O(T^2) in the number of trees T, whatever the size of the map. With
-    processes > 1, the rows are shared out among worker processes.
+    O(T^2) in the number of trees T, whatever the size of the map. The rows
+    run as tasks on day03_parallel's default worker count.
     """
     data, rows = data_and_rows(trees)
-    return sum_over_tasks(squares_from_row, data, rows, processes)
+    return rows.par.map(lambda row: squares_from_row(data, row)).sum()
 
 
-def data_and_rows(trees: Trees) -> tuple[SparseData, list[int]]:
+def data_and_rows(trees: Trees) -> tuple[SparseData, Tasks[int]]:
     """The data for `squares_from_row`, and its tasks: every row that holds trees."""
     columns = columns_by_row(trees)
     rows = sorted(columns)
-    return SparseData(trees, columns, rows), rows
+    return SparseData(trees, columns, rows), Tasks(rows)
 
 
 def squares_from_row(data: SparseData, row: int) -> int:

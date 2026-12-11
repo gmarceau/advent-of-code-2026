@@ -9,6 +9,7 @@ from plumbum import LocalPath, cli, local
 
 from day03_dense import dense_row_ops, part2_dense
 from day03_grid import Columns, columns_by_row, extent
+from day03_parallel import default_processes, set_default_processes
 from day03_sparse import part2_sparse, sparse_pairs
 
 HERE = local.path(__file__).dirname
@@ -89,11 +90,13 @@ class Plan:
     algorithm: str  # "sparse" or "dense"
     processes: int  # 1 for serial
     seconds: float  # predicted
+    transposed: bool = False  # solve the map transposed, (r, c) -> (c, r)
 
 
 def serial_seconds(trees: Trees) -> dict[str, float]:
     """The cost model's serial time for each algorithm on these trees."""
-    height, width = extent(columns_by_row(trees))
+    # part2_dense transposes the map to make it wider than tall
+    height, width = sorted(extent(columns_by_row(trees)))
     dense_ns_per_op = DENSE_NS_PER_ROW_OP + DENSE_NS_PER_ROW_OP_PER_COLUMN * width
     return {
         "sparse": SPARSE_NS_PER_PAIR * sparse_pairs(len(trees)) / 1e9,
@@ -115,10 +118,16 @@ def parallel_seconds(serial: float, processes: int) -> float:
     return startup + serial / capacity(processes)
 
 
-def plan_part2(trees: Trees, max_processes: int = 1) -> Plan:
+def plan_part2(trees: Trees, max_processes: int | None = None) -> Plan:
     """The fastest way the cost model knows to run part 2 on these trees:
     either algorithm, serially or on 2 to `max_processes` workers (no more
-    than the CPUs this process may use)."""
+    than the CPUs this process may use; default: day03_parallel's default
+    worker count).
+
+    Never transposes for now: upg.
+    """
+    if max_processes is None:
+        max_processes = default_processes()
     usable = min(max_processes, os.process_cpu_count() or 1)
     plans = [
         Plan(algorithm, 1, serial)
@@ -141,11 +150,28 @@ def dense_is_faster(trees: Trees) -> bool:
 SOLVERS = {"sparse": part2_sparse, "dense": part2_dense}
 
 
-def part2(trees: Trees, processes: int = 1) -> int:
+def transpose(trees: Trees) -> Trees:
+    """The trees reflected across the diagonal, (r, c) -> (c, r), which
+    leaves the count of squares unchanged."""
+    return {(c, r) for r, c in trees}
+
+
+def part2(trees: Trees) -> int:
     """Count the squares at any rotation, the way plan_part2 predicts is
-    fastest with at most `processes` worker processes."""
-    plan = plan_part2(trees, processes)
-    return SOLVERS[plan.algorithm](trees, plan.processes)
+    fastest with at most day03_parallel's default worker count.
+
+    The plan's worker count reaches the solver as the default worker count,
+    for the duration of the call.
+    """
+    most = default_processes()
+    plan = plan_part2(trees, most)
+    if plan.transposed:
+        trees = transpose(trees)
+    set_default_processes(plan.processes)
+    try:
+        return SOLVERS[plan.algorithm](trees)
+    finally:
+        set_default_processes(most)
 
 
 class Day03(cli.Application):
@@ -161,11 +187,12 @@ class Day03(cli.Application):
 
     @cli.positional(cli.ExistingFile)
     def main(self, input_file: LocalPath = HERE / "input.txt") -> None:
+        set_default_processes(self.processes)
         data = parse(input_file.read())
         print("Part 1:", part1(data))
         if self.verbose:
-            print("Part 2 plan:", plan_part2(data, self.processes))
-        print("Part 2:", part2(data, self.processes))
+            print("Part 2 plan:", plan_part2(data))
+        print("Part 2:", part2(data))
 
 
 if __name__ == "__main__":

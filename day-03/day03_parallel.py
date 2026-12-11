@@ -6,18 +6,78 @@ in the parent and one partition after another. A closure holding thousands
 of trees made that the bottleneck. Here the data goes to a temporary pickle
 file instead, the function carries only the file's path, and each worker
 loads the file the first time it needs it.
+
+The API the solvers use is Scala's: tasks.par.map(f).sum(), with the worker
+count set once for the whole program by set_default_processes (Scala's
+tasksupport). Serial for now: 32l runs it on worker processes and retires
+sum_over_tasks and parallel_sum.
 """
+
+from __future__ import annotations
 
 import os
 import pickle
 import signal
 import tempfile
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from functools import cache, partial
 from math import ceil
 
 from functional import pseq
 from plumbum import local
+
+
+_default_processes = 1
+
+
+def set_default_processes(processes: int) -> None:
+    """Make .par run on at most `processes` workers from now on; 1 or less
+    runs it in this process. Set once by the CLI from -j, like Scala's
+    tasksupport."""
+    global _default_processes
+    _default_processes = processes
+
+
+def default_processes() -> int:
+    """The worker count that set_default_processes set, 1 until then."""
+    return _default_processes
+
+
+class Tasks[T](list[T]):
+    """A list with Scala's .par: tasks.par.map(f).sum()."""
+
+    @property
+    def par(self) -> ParTasks[T]:
+        """These tasks, to be mapped on default_processes() workers."""
+        return ParTasks(self)
+
+
+@dataclass(frozen=True)
+class ParTasks[T]:
+    """Tasks to be mapped in parallel: nothing runs until .sum()."""
+
+    tasks: Sequence[T]
+
+    def map(self, f: Callable[[T], int]) -> ParMapped[T]:
+        """f over every task, lazily. f may be any callable, a lambda or a
+        closure over large data included."""
+        return ParMapped(self.tasks, f)
+
+
+@dataclass(frozen=True)
+class ParMapped[T]:
+    """f over every task, not yet run."""
+
+    tasks: Sequence[T]
+    f: Callable[[T], int]
+
+    def sum(self) -> int:
+        """sum(f(task) for task in tasks); 0 for no tasks.
+
+        Serial for now, whatever default_processes() is: 32l.
+        """
+        return sum(self.f(task) for task in self.tasks)
 
 
 def sum_over_tasks[D, T](

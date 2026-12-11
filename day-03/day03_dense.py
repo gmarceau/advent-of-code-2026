@@ -1,4 +1,11 @@
-"""Day 3 part 2, dense: try every edge vector on row bitmasks."""
+"""Day 3 part 2, dense: try every edge vector on row bitmasks.
+
+The unit of work is one row operation: an edge vector tried at one top row.
+They all cost about the same, so the work is cut into tasks of nearly equal
+cost in one pass: lay the row operations end to end and cut at every
+multiple of total / tasks. A cut can fall inside a vector's rows, so a task
+is a few pieces, each a vector and a range of its top rows.
+"""
 
 from __future__ import annotations
 
@@ -6,38 +13,76 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
 from day03_grid import columns_by_row, extent
-from day03_parallel import sum_over_tasks
+from day03_parallel import Tasks, default_processes
 
 if TYPE_CHECKING:
     from day03 import Trees
     from day03_grid import Columns
 
+type Vector = tuple[int, int]
+type Piece = tuple[Vector, range]  # an edge vector, and the top rows to try it at
+type Task = list[Piece]
 
-def part2_dense(trees: Trees, processes: int = 1) -> int:
+TASKS_PER_WORKER = 3
+"""Tasks per worker process: a worker that finishes early picks up another
+task, instead of waiting while a second round runs on part of the cores."""
+
+
+def part2_dense(trees: Trees) -> int:
     """Try every edge vector, checking all positions at once with bitmasks.
 
     O(n^3) operations on n-bit ints for an n x n map, whatever the number of
-    trees. With processes > 1, the vectors are shared out among worker
-    processes.
+    trees. The tasks run on day03_parallel's default worker count.
     """
-    masks, vectors = masks_and_vectors(trees)
-    return sum_over_tasks(squares_with_edge, masks, vectors, processes)
-
-
-def masks_and_vectors(trees: Trees) -> tuple[list[int], list[tuple[int, int]]]:
-    """The data for `squares_with_edge`, which is the map as row bitmasks, and its tasks:
-    every edge vector that fits the map."""
-    columns = columns_by_row(trees)
+    columns = columns_by_row(wider_than_tall(trees))
     height, width = extent(columns)
-    return row_bitmasks(columns, height), list(edge_vectors(height, width))
+    masks = row_bitmasks(columns, height)
+    tasks_wanted = max(1, default_processes()) * TASKS_PER_WORKER
+    return (
+        plan_tasks(height, width, tasks_wanted)
+        .par.map(lambda task: squares_in_task(masks, task))
+        .sum()
+    )
 
 
-def squares_with_edge(masks: list[int], vector: tuple[int, int]) -> int:
-    """The squares whose right-and-down edge is `vector`, anywhere on the map."""
-    dr, dc = vector
+def wider_than_tall(trees: Trees) -> Trees:
+    """The trees, transposed if their map is taller than it is wide, which
+    leaves the count of squares unchanged.
+
+    Rows are tried one at a time, but a row's columns are all handled at
+    once as the bits of one int, so fewer, longer rows are cheaper.
+    """
+    height, width = extent(columns_by_row(trees))
+    return trees if height <= width else {(c, r) for r, c in trees}
+
+
+def plan_tasks(height: int, width: int, tasks_wanted: int) -> Tasks[Task]:
+    """Every row operation, cut into `tasks_wanted` tasks of nearly equal cost.
+
+    The row operations, in order, are each vector of edge_vectors at each of
+    its top rows 0 .. height - (dr + dc) - 1. Cuts fall at the multiples of
+    total / tasks_wanted, not at target past the previous cut, so rounding to
+    whole rows never adds up: no task is more than one row operation off.
+    With fewer row operations than `tasks_wanted`, there is one task per row
+    operation, so fewer tasks than wanted.
+
+    One task per vector for now, ignoring `tasks_wanted`, so unbalanced: nw7.
+    """
+    # nw7 replaces this body with the non-mutating number-line planner
+    # described in its notes (bd show advent-of-code-2026-nw7).
+    return Tasks(
+        [((dr, dc), range(height - dr - dc))]
+        for dr, dc in edge_vectors(height, width)
+    )
+
+
+def squares_in_task(masks: list[int], task: Task) -> int:
+    """The squares whose right-and-down edge is one of the task's vectors, with
+    its top corner on one of that vector's rows."""
     return sum(
         corners_at(masks, r, dr, dc).bit_count()
-        for r in range(len(masks) - dr - dc)
+        for (dr, dc), rows in task
+        for r in rows
     )
 
 

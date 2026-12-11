@@ -1,4 +1,4 @@
-"""parallel_sum gives the same total as sum, and cleans up after itself.
+"""Tasks(...).par.map(f).sum() and parallel_sum give the same total as sum, and cleans up after itself.
 
 The tasks use functions from `operator`, so that these tests need no geometry.
 """
@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from plumbum import LocalPath, local
 
-from day03_parallel import parallel_sum
+from day03_parallel import Tasks, default_processes, parallel_sum, set_default_processes
 
 
 @pytest.fixture
@@ -62,3 +62,24 @@ def test_pool_is_terminated_before_the_file_is_deleted(
         parallel_sum(per_task, data, [1, 1, 0, 1], processes=2)
     assert files_at_terminate == [1]
     assert temp_dir.list() == []
+
+
+@pytest.mark.parametrize("tasks", [range(0), range(1), range(7)])
+def test_par_map_sum_equals_sum(tasks: range) -> None:
+    assert Tasks(tasks).par.map(lambda t: 3 * t).sum() == sum(3 * t for t in tasks)
+
+
+def test_par_map_sum_of_no_tasks_is_zero() -> None:
+    assert Tasks[int]().par.map(lambda t: 1 // 0).sum() == 0
+
+
+def test_par_map_takes_a_closure_over_local_data() -> None:
+    big = set(range(10_000))
+    assert Tasks([0, 5, 20_000]).par.map(lambda t: int(t in big)).sum() == 2
+
+
+def test_set_default_processes_round_trips(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("day03_parallel._default_processes", 1)
+    assert default_processes() == 1
+    set_default_processes(4)
+    assert default_processes() == 4
