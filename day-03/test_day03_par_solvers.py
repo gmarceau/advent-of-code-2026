@@ -17,9 +17,10 @@ import functional.util
 import pytest
 
 import day03_parallel
-from day03 import Trees
+from day03 import Trees, part2_by_rows
 from day03_complement import part2_complement
 from day03_dense import part2_dense
+from day03_rows import Solver, part2_rows
 from day03_sparse import part2_sparse
 
 SOLVERS = [part2_dense, part2_sparse, part2_complement]
@@ -130,3 +131,27 @@ def test_dense_partitions_are_small_on_fork(partition_blobs: list[bytes]) -> Non
         sizes.append(sorted(len(b) for b in partition_blobs))
     assert max(sizes[1]) < 2_000
     assert max(sizes[1]) - max(sizes[0]) < 50  # only the cut numbers grow
+
+
+def mixed_rows(trees: Trees) -> int:
+    """part2_rows with the solvers taking turns down the rows, all three in use."""
+    height = max(r for r, _ in trees) + 1
+    names: list[Solver] = ["sparse", "dense", "complement"]
+    solvers = [names[r % 3] for r in range(height)]
+    return part2_rows(trees, solvers, [1.0] * height)
+
+
+@pytest.mark.parametrize("solver", [part2_by_rows, mixed_rows], ids=["planned", "mixed"])
+def test_rows_on_three_workers_count_as_one(
+    start_method: str, solver: Callable[[Trees], int]
+) -> None:
+    serial = [on_processes(1, part2_sparse, trees) for trees in MAPS]
+    assert [on_processes(3, solver, trees) for trees in MAPS] == serial
+
+
+def test_rows_partitions_are_small_on_fork(partition_blobs: list[bytes]) -> None:
+    # A task travels as its two cut positions; the maps stay in the parent.
+    with started_with("fork"):
+        on_processes(3, mixed_rows, random_map(8, 60, 60, 0.5))
+    assert len(partition_blobs) > 1
+    assert max(len(b) for b in partition_blobs) < 2_000

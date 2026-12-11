@@ -3,9 +3,10 @@
 import os
 from collections.abc import Iterator
 from dataclasses import dataclass
-from itertools import combinations
+from itertools import accumulate, combinations
 
 from plumbum import LocalPath, cli, local
+from triefocals import map_values
 
 from day03_complement import (
     complement_hole_rows,
@@ -16,6 +17,7 @@ from day03_complement import (
 from day03_dense import dense_row_ops, part2_dense
 from day03_grid import Columns, columns_by_row, extent
 from day03_parallel import default_processes, set_default_processes
+from day03_rows import Solver, dense_vectors_at, part2_rows
 from day03_sparse import part2_sparse, sparse_pairs
 
 HERE = local.path(__file__).dirname
@@ -207,6 +209,157 @@ def dense_is_faster(trees: Trees) -> bool:
     serial = serial_seconds(trees)
     dense = min(serial["dense", False], serial["dense", True])
     return dense < serial["sparse", False]
+
+
+# Row by row (day03_rows.py): the same cost model, split by anchor row. The
+# solvers' costs grow differently down the map: sparse and complement with
+# the cells at or below the row, dense with its square, so even on a uniform
+# map the bottom rows suit dense better than the top ones.
+
+
+@dataclass(frozen=True)
+class RowSummary:
+    """Per row 0 to height - 1 of the trees' extent: the trees and holes in
+    it and at or below it. O(trees) to build."""
+
+    height: int
+    width: int
+    trees_in_row: list[int]
+    trees_at_or_below: list[int]
+    holes_in_row: list[int]
+    holes_at_or_below: list[int]
+
+
+def row_summary(trees: Trees) -> RowSummary:
+    columns = columns_by_row(trees)
+    height, width = extent(columns)
+    counts = map_values(columns, len)
+    in_row = [counts.get(r, 0) for r in range(height)]
+    holes = [width - t for t in in_row]
+    return RowSummary(
+        height, width, in_row, suffix_sums(in_row), holes, suffix_sums(holes)
+    )
+
+
+def suffix_sums(xs: list[int]) -> list[int]:
+    """sums[r] = xs[r] + xs[r + 1] + ... ."""
+    return list(accumulate(reversed(xs)))[::-1]
+
+
+def row_costs(summary: RowSummary) -> dict[Solver, list[float]]:
+    """Each solver's predicted ns for the squares anchored at each row.
+
+    sparse pairs the trees of the row with those at or below it and keeps
+    half. dense tries each vector that fits below the row once.
+
+    complement walks every hole at or below the row, plus O(h) per hole of
+    the row (see complement_hole_rows), and finds squares from pairs of
+    holes, by complement_squares_from_row. Listing the holes is left out, as
+    it is paid once, from the first complement row down
+    (complement_listing_seconds).
+    """
+    h, w = summary.height, summary.width
+    dense_ns_per_op = DENSE_NS_PER_ROW_OP + DENSE_NS_PER_ROW_OP_PER_COLUMN * w
+    return {
+        "sparse": [
+            SPARSE_NS_PER_PAIR * t * below / 2
+            for t, below in zip(summary.trees_in_row, summary.trees_at_or_below)
+        ],
+        "dense": [dense_ns_per_op * dense_vectors_at(r, h, w) for r in range(h)],
+        "complement": [
+            COMPLEMENT_NS_PER_SQUARE_FOUND * complement_squares_from_row(summary, r)
+            + COMPLEMENT_NS_PER_HOLE_ROW
+            * (summary.holes_at_or_below[r] + summary.holes_in_row[r] * (h - r))
+            for r in range(h)
+        ],
+    }
+
+
+# Squares that pair_squares finds per pair of holes, by where the pair is
+# (measured on uniform 80 x 80 and 120 x 30 maps 97% full, and on a 60 x 60
+# map with its top half full; per row within a factor of about 2):
+COMPLEMENT_SQUARES_PER_PAIR_FROM_ROW = 1.2  # T in the row, partner at or below
+COMPLEMENT_SQUARES_PER_PAIR_BELOW = 1.1  # R or B below, partner on its line
+
+
+def complement_squares_from_row(summary: RowSummary, r: int) -> float:
+    """About how many squares pair_squares yields anchored at row r, fitting
+    or not.
+
+    The row's e holes pair with the E holes at or below it, as T. The other
+    pairs (R with B, R with L, B with L) have neither corner in the row: R
+    or B is any hole at or below, and its partner one of the holes on a line
+    through it, one per row, within the w rows a square can span, about
+    E_w / w of them for the E_w holes in rows r to r + w - 1. So a row with
+    no holes still costs as much as the holes below it. On a square map the
+    two terms sum to 1.2 + 1.1 * 2/3, about the 1.93 per pair that
+    complement_squares_found was fitted to.
+    """
+    w = summary.width
+    e, below = summary.holes_in_row[r], summary.holes_at_or_below[r]
+    past_reach = summary.holes_at_or_below[r + w] if r + w < summary.height else 0
+    within_reach = below - past_reach
+    return (
+        COMPLEMENT_SQUARES_PER_PAIR_FROM_ROW * e * below
+        + COMPLEMENT_SQUARES_PER_PAIR_BELOW * below * within_reach / w
+    )
+
+
+def complement_listing_seconds(summary: RowSummary, first_row: int) -> float:
+    """Listing the holes from `first_row` down, once for all complement rows."""
+    return COMPLEMENT_NS_PER_CELL * (summary.height - first_row) * summary.width / 1e9
+
+
+@dataclass(frozen=True)
+class RowPlan:
+    solvers: list[Solver]  # per anchor row
+    costs: list[float]  # predicted ns per anchor row
+    seconds: float  # predicted serial seconds, listing the holes included
+    transposed: bool = False
+
+
+def plan_rows_as_given(trees: Trees, transposed: bool = False) -> RowPlan:
+    """The cheapest solver for each row, as the cost model sees it.
+
+    Complement rows share the cost of listing the holes, so the plan with
+    them is weighed whole against the best plan with sparse and dense only.
+    """
+    summary = row_summary(trees)
+    costs = row_costs(summary)
+
+    def cheapest(allowed: tuple[Solver, ...]) -> RowPlan:
+        solvers = [
+            min(allowed, key=lambda s: costs[s][r]) for r in range(summary.height)
+        ]
+        per_row = [costs[s][r] for r, s in enumerate(solvers)]
+        seconds = sum(per_row) / 1e9
+        if "complement" in solvers:
+            seconds += complement_listing_seconds(summary, solvers.index("complement"))
+        return RowPlan(solvers, per_row, seconds, transposed)
+
+    return min(
+        cheapest(("sparse", "dense")),
+        cheapest(("sparse", "dense", "complement")),
+        key=lambda plan: plan.seconds,
+    )
+
+
+def plan_rows(trees: Trees) -> RowPlan:
+    """plan_rows_as_given in the cheaper orientation; on ties, as given."""
+    return min(
+        plan_rows_as_given(trees),
+        plan_rows_as_given(transpose(trees), transposed=True),
+        key=lambda plan: plan.seconds,
+    )
+
+
+def part2_by_rows(trees: Trees) -> int:
+    """Count the squares with each row's solver as plan_rows picks it, on
+    day03_parallel's default worker count."""
+    plan = plan_rows(trees)
+    if plan.transposed:
+        trees = transpose(trees)
+    return part2_rows(trees, plan.solvers, plan.costs)
 
 
 SOLVERS = {"sparse": part2_sparse, "dense": part2_dense, "complement": part2_complement}
