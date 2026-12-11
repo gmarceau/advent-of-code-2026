@@ -1,4 +1,4 @@
-"""Time part2_sparse and part2_dense on random maps, from small grids up to
+"""Time part2_sparse, part2_dense and part2_complement on random maps, from small grids up to
 runs of about LIMIT seconds each, and fit the cost model that part2 uses.
 
     uv run python day-03/bench_day03.py [--limit 30] [-j PROCESSES] [--out FILE]
@@ -10,6 +10,9 @@ Fitted models (work measures from day03_sparse.py and day03_dense.py):
   sparse = a * sparse_pairs(T)                  T trees, about T^2 / 4 pairs
   dense  = dense_row_ops(n, n) * (b0 + b1 * n)  about n^3 / 6 operations on
                                                 n-bit ints, slower as n grows
+  complement = c0 * complement_squares_found(e, n, n)   e holes, ~e^2 squares
+             + c1 * complement_hole_rows(e, n)          e * n
+             + c2 * n^2                                 listing the holes
 
 Every run is appended to the CSV as it finishes, so a stopped run keeps its
 data. The progress bar counts predicted seconds, not runs, so that its time
@@ -28,11 +31,16 @@ from plumbum import LocalPath, cli, local
 from plumbum.cli.progress import Progress
 
 from day03 import (
+    COMPLEMENT_NS_PER_CELL,
+    COMPLEMENT_NS_PER_HOLE_ROW,
+    COMPLEMENT_NS_PER_SQUARE_FOUND,
     DENSE_NS_PER_ROW_OP,
     DENSE_NS_PER_ROW_OP_PER_COLUMN,
     SPARSE_NS_PER_PAIR,
     Trees,
+    complement_serial_seconds,
 )
+from day03_complement import complement_hole_rows, complement_squares_found, part2_complement
 from day03_dense import dense_row_ops, part2_dense
 from day03_parallel import set_default_processes
 from day03_sparse import part2_sparse, sparse_pairs
@@ -57,12 +65,19 @@ SPARSE_DENSITIES = [0.01, 0.1]
 DENSE_SIZES = [350, 420, 500, 580, 660, 740, 800, 850,
                950, 1050, 1200, 1350, 1500, 1700, 1900]
 DENSE_DENSITIES = [0.02, 0.3]
+# Complement time grows with the holes squared, so on nearly full maps: a
+# small grid of its own, then series in n at fixed hole densities. Full maps
+# (no holes) time the per-cell term alone.
+COMPLEMENT_GRID_SIZES = [40, 80, 141, 200, 280, 400, 560, 740]
+COMPLEMENT_GRID_DENSITIES = [1.0, 0.999, 0.995, 0.99, 0.98, 0.95, 0.9]
+COMPLEMENT_SIZES = [141, 200, 280, 400, 500, 600, 740, 850, 1000]
+COMPLEMENT_DENSITIES = [0.995, 0.99, 0.98]
 ALGORITHMS = ["sparse", "dense"]
 
 
 def solvers(processes: int) -> dict[str, Callable[[Trees], int]]:
     set_default_processes(processes)
-    return {"sparse": part2_sparse, "dense": part2_dense}
+    return {"sparse": part2_sparse, "dense": part2_dense, "complement": part2_complement}
 
 
 @dataclass(frozen=True)
@@ -77,6 +92,8 @@ class Plan:
         """Seconds, from the cost model in day03.py."""
         if self.algorithm == "sparse":
             return SPARSE_NS_PER_PAIR * sparse_pairs(round(self.density * self.n**2)) / 1e9
+        if self.algorithm == "complement":
+            return complement_serial_seconds(round(self.density * self.n**2), self.n, self.n)
         per_op = DENSE_NS_PER_ROW_OP + DENSE_NS_PER_ROW_OP_PER_COLUMN * self.n
         return dense_row_ops(self.n, self.n) * per_op / 1e9
 
@@ -87,6 +104,11 @@ def plans() -> list[Plan]:
         for n in GRID_SIZES
         for density in GRID_DENSITIES
         for algorithm in ALGORITHMS
+    ]
+    grid += [
+        Plan("complement", n, density, series=f"grid complement {n} {density}")
+        for n in COMPLEMENT_GRID_SIZES
+        for density in COMPLEMENT_GRID_DENSITIES
     ]
     grid = [p for p in grid if p.predicted <= GRID_MAX_SECONDS]
     sparse = [
@@ -99,7 +121,12 @@ def plans() -> list[Plan]:
         for density in DENSE_DENSITIES
         for n in DENSE_SIZES
     ]
-    return grid + sparse + dense
+    complement = [
+        Plan("complement", n, density, f"complement {density}")
+        for density in COMPLEMENT_DENSITIES
+        for n in COMPLEMENT_SIZES
+    ]
+    return grid + sparse + dense + complement
 
 
 def random_map(n: int, density: float, seed: int = 0) -> Trees:
@@ -148,9 +175,56 @@ def fit_line(xs: list[float], ys: list[float]) -> tuple[float, float]:
     return my - b1 * mx, b1
 
 
+def fit_relative(rows: list[list[float]], ys: list[float]) -> list[float]:
+    """Least-squares coefficients for y = sum(c_i * x_i), each run's error
+    taken relative to its y, so the large runs don't drown out the small
+    ones."""
+    scaled = [[x / y for x in row] for row, y in zip(rows, ys)]
+    k = len(rows[0])
+    # Normal equations A c = b, for a target of 1 on every scaled run.
+    a = [[sum(row[i] * row[j] for row in scaled) for j in range(k)] for i in range(k)]
+    b = [sum(row[i] for row in scaled) for i in range(k)]
+    for i in range(k):  # Gauss-Jordan
+        pivot = a[i][i]
+        a[i], b[i] = [v / pivot for v in a[i]], b[i] / pivot
+        for j in range(k):
+            if j != i:
+                f = a[j][i]
+                a[j] = [v - f * w for v, w in zip(a[j], a[i])]
+                b[j] -= f * b[i]
+    return b
+
+
+def complement_terms(r: Run) -> list[float]:
+    """The complement model's work measures for a run: squares found, hole
+    rows, cells."""
+    holes = r.n * r.n - r.trees
+    return [complement_squares_found(holes, r.n, r.n), complement_hole_rows(holes, r.n), r.n * r.n]
+
+
+def report_complement(runs: list[Run], min_seconds: float) -> None:
+    """Fit and print the complement constants, and predicted against
+    measured for each run."""
+    complement = [r for r in runs if r.algorithm == "complement" and r.seconds > min_seconds]
+    if len(complement) < 3:
+        print(f"\nnot enough complement runs over {min_seconds} s to fit its model")
+        return
+    c = fit_relative([complement_terms(r) for r in complement], [r.seconds for r in complement])
+    print("\ncomplement, measured against predicted by the fit (and by day03.py now):")
+    for r in sorted(complement, key=lambda r: (r.n, r.trees)):
+        fitted = sum(ci * xi for ci, xi in zip(c, complement_terms(r)))
+        now = complement_serial_seconds(r.trees, r.n, r.n)
+        print(f"  n={r.n:>4} holes={r.n * r.n - r.trees:>6}: {r.seconds:8.3f} s  "
+              f"fit {fitted:8.3f} s ({r.seconds / fitted:4.2f})  "
+              f"day03 {now:8.3f} s ({r.seconds / now:4.2f})")
+    print(f"fit: complement {c[0] * 1e9:.0f} ns per square found + "
+          f"{c[1] * 1e9:.0f} ns per hole row + {c[2] * 1e9:.0f} ns per cell")
+
+
 def report(runs: list[Run], min_seconds: float) -> None:
     """Fit on runs over `min_seconds`: with worker processes, short runs are
     mostly the pool's startup, which the per-work-unit model doesn't have."""
+    report_complement(runs, min_seconds)
     sparse = [r for r in runs if r.algorithm == "sparse" and r.seconds > min_seconds]
     dense = [r for r in runs if r.algorithm == "dense" and r.seconds > min_seconds]
     if not sparse or not dense:
@@ -191,7 +265,10 @@ def report(runs: list[Run], min_seconds: float) -> None:
 
 
 class BenchDay03(cli.Application):
-    """Benchmark the two part 2 algorithms and fit their cost model."""
+    """Benchmark the three part 2 algorithms and fit their cost model."""
+
+    only = cli.SwitchAttr("--only", str, default=None,
+                          help="Time just this algorithm (sparse, dense or complement)")
 
     limit = cli.SwitchAttr("--limit", float, default=30.0, help="Seconds per run to stop a series at")
     processes = cli.SwitchAttr(["-j", "--processes"], int, default=1,
@@ -200,7 +277,7 @@ class BenchDay03(cli.Application):
                          help="CSV to write the runs to (default: bench_results-jN.csv here)")
 
     def main(self) -> None:
-        todo = plans()
+        todo = [p for p in plans() if self.only in (None, p.algorithm)]
         solve = solvers(self.processes)
         # Predicted seconds, assuming perfect speedup: only for the progress bar.
         total = sum(p.predicted for p in todo) / self.processes

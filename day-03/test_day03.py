@@ -1,3 +1,4 @@
+import random
 import sys
 
 import pytest
@@ -7,7 +8,9 @@ import day03
 from day03 import (
     Trees,
     dense_is_faster,
+    complement_serial_seconds,
     dense_serial_seconds,
+    fastest_serial_algorithm,
     parse,
     part1,
     part2,
@@ -142,6 +145,21 @@ def full_map(height: int, width: int) -> Trees:
     return {(r, c) for r in range(height) for c in range(width)}
 
 
+def random_map(height: int, width: int, density: float, seed: int = 0) -> Trees:
+    rng = random.Random(seed)
+    return {
+        (r, c) for r in range(height) for c in range(width) if rng.random() < density
+    }
+
+
+def with_holes(height: int, width: int, holes: int, seed: int = 0) -> Trees:
+    """A full map less `holes` random cells, its far corner kept so that its
+    extent stays height x width."""
+    rng = random.Random(seed)
+    cells = [(r, c) for r in range(height) for c in range(width - 1)]
+    return full_map(height, width) - set(rng.sample(cells, holes))
+
+
 @pytest.mark.parametrize(
     "height, width, transposed",
     [(1000, 100, True), (100, 1000, False), (300, 300, False)],
@@ -150,10 +168,47 @@ def full_map(height: int, width: int) -> Trees:
 def test_plan_solves_dense_in_the_wide_orientation(
     height: int, width: int, transposed: bool
 ) -> None:
-    # Cost model only: full maps are far too crowded for sparse, so the plan
-    # is dense, and part 2 is not run.
-    plan = plan_part2(full_map(height, width), max_processes=1)
+    # Cost model only: half-full maps are far too crowded for sparse and
+    # have far too many holes for complement, so the plan is dense, and part 2
+    # is not run.
+    plan = plan_part2(random_map(height, width, 0.5), max_processes=1)
     assert (plan.algorithm, plan.transposed) == ("dense", transposed)
+
+
+@pytest.mark.parametrize(
+    "trees, algorithm",
+    [
+        (with_holes(200, 200, 50), "complement"),
+        (random_map(200, 200, 0.5), "dense"),
+        (random_map(200, 200, 0.01), "sparse"),
+    ],
+    ids=["50 holes", "half full", "1% full"],
+)
+def test_plan_picks_the_algorithm_for_the_density(trees: Trees, algorithm: str) -> None:
+    # Cost model only: part 2 is not run.
+    assert plan_part2(trees, max_processes=1).algorithm == algorithm
+    assert fastest_serial_algorithm(trees) == algorithm
+
+
+def test_plan_picks_dense_once_the_holes_are_many() -> None:
+    # The holes' pairs grow as their square: 50 holes favour complement
+    # (above), 5,000 (1 in 8 cells) dense.
+    assert fastest_serial_algorithm(with_holes(200, 200, 5000)) == "dense"
+
+
+def test_wide_complement_is_predicted_faster_than_tall() -> None:
+    # A hole finds its partners as B and L below it, so tall maps find more
+    # squares per pair of holes.
+    trees = 100 * 1000 - 500
+    assert complement_serial_seconds(trees, 100, 1000) < complement_serial_seconds(
+        trees, 1000, 100
+    )
+
+
+def test_plan_solves_complement_in_the_wide_orientation() -> None:
+    tall = with_holes(1000, 200, 500)
+    plan = plan_part2(tall, max_processes=1)
+    assert (plan.algorithm, plan.transposed) == ("complement", True)
 
 
 def test_wide_dense_is_predicted_faster_than_tall() -> None:

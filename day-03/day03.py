@@ -7,6 +7,12 @@ from itertools import combinations
 
 from plumbum import LocalPath, cli, local
 
+from day03_complement import (
+    complement_hole_rows,
+    complement_squares_found,
+    hole_count,
+    part2_complement,
+)
 from day03_dense import dense_row_ops, part2_dense
 from day03_grid import Columns, columns_by_row, extent
 from day03_parallel import default_processes, set_default_processes
@@ -76,6 +82,15 @@ SPARSE_NS_PER_PAIR = 478
 DENSE_NS_PER_ROW_OP = 344
 DENSE_NS_PER_ROW_OP_PER_COLUMN = 0.54  # wider rows make each int op slower
 #
+# Complement, fitted by bench_day03.py --only complement on nearly full
+# random maps, n = 40 to 850, runs up to 20 s, on the same M1 while busy
+# (load average about 17), so expect 0.7x to 1.4x on single runs. With these,
+# complement beats dense below about 450 holes at n = 141 (97.8% full) and
+# 7,900 at n = 740 (98.6% full).
+COMPLEMENT_NS_PER_SQUARE_FOUND = 804
+COMPLEMENT_NS_PER_HOLE_ROW = 227
+COMPLEMENT_NS_PER_CELL = 1371  # listing the holes walks the whole map
+#
 # Parallel, fitted by bench_day03_scaling.py. Provisional: measured on the M1
 # while other programs kept it busy (load average 24), so about 3 of its 8
 # cores were free.
@@ -87,7 +102,7 @@ SLOW_WORKER_SPEED = 0.23  # what each worker past those adds, in cores
 
 @dataclass(frozen=True)
 class Plan:
-    algorithm: str  # "sparse" or "dense"
+    algorithm: str  # "sparse", "dense" or "complement"
     processes: int  # 1 for serial
     seconds: float  # predicted
     transposed: bool = False  # solve the map transposed, (r, c) -> (c, r)
@@ -106,19 +121,40 @@ def dense_serial_seconds(height: int, width: int) -> float:
     return dense_row_ops(height, width) * ns_per_op / 1e9
 
 
+def complement_serial_seconds(tree_count: int, height: int, width: int) -> float:
+    """The cost model's serial time for part2_complement on a height x width
+    map with `tree_count` trees.
+
+    The pairs of holes dominate, and the squares they find depend on the
+    map's shape (see complement_squares_found), so the same map is cheaper
+    with fewer, longer rows. corner_count adds a term in holes x rows.
+    """
+    holes = hole_count(tree_count, height, width)
+    ns = (
+        COMPLEMENT_NS_PER_SQUARE_FOUND * complement_squares_found(holes, height, width)
+        + COMPLEMENT_NS_PER_HOLE_ROW * complement_hole_rows(holes, height)
+        + COMPLEMENT_NS_PER_CELL * height * width
+    )
+    return ns / 1e9
+
+
 def serial_seconds(trees: Trees) -> dict[Candidate, float]:
     """The cost model's serial time for each algorithm on these trees, as
     given and, where it matters, transposed.
 
     part2_sparse's work depends only on the number of trees: it pairs every
     tree with every tree in its own and later rows, about T^2 / 2 pairs looked
-    at whichever way the map lies. So only part2_dense gets both orientations.
+    at whichever way the map lies. So only part2_dense and part2_complement
+    get both orientations.
     """
     height, width = extent(columns_by_row(trees))
+    t = len(trees)
     return {
-        ("sparse", False): SPARSE_NS_PER_PAIR * sparse_pairs(len(trees)) / 1e9,
+        ("sparse", False): SPARSE_NS_PER_PAIR * sparse_pairs(t) / 1e9,
         ("dense", False): dense_serial_seconds(height, width),
         ("dense", True): dense_serial_seconds(width, height),
+        ("complement", False): complement_serial_seconds(t, height, width),
+        ("complement", True): complement_serial_seconds(t, width, height),
     }
 
 
@@ -138,7 +174,7 @@ def parallel_seconds(serial: float, processes: int) -> float:
 
 def plan_part2(trees: Trees, max_processes: int | None = None) -> Plan:
     """The fastest way the cost model knows to run part 2 on these trees:
-    either algorithm, serially or on 2 to `max_processes` workers (no more
+    any of the three algorithms, serially or on 2 to `max_processes` workers (no more
     than the CPUs this process may use; default: day03_parallel's default
     worker count), on the map as given or transposed. On ties, the map as
     given.
@@ -158,6 +194,13 @@ def plan_part2(trees: Trees, max_processes: int | None = None) -> Plan:
     return min(plans, key=lambda plan: plan.seconds)
 
 
+def fastest_serial_algorithm(trees: Trees) -> str:
+    """The algorithm the cost model predicts is fastest on these trees,
+    serially, in its better orientation."""
+    serial = serial_seconds(trees)
+    return min(serial, key=serial.__getitem__)[0]
+
+
 def dense_is_faster(trees: Trees) -> bool:
     """Whether the cost model predicts that part2_dense beats part2_sparse on
     these trees, serially."""
@@ -166,7 +209,7 @@ def dense_is_faster(trees: Trees) -> bool:
     return dense < serial["sparse", False]
 
 
-SOLVERS = {"sparse": part2_sparse, "dense": part2_dense}
+SOLVERS = {"sparse": part2_sparse, "dense": part2_dense, "complement": part2_complement}
 
 
 def transpose(trees: Trees) -> Trees:
